@@ -4,10 +4,11 @@
     use level_set_mod, only: Calc_fuel_left, Update_ignition_times, Reinit_level_set, Prop_level_set, Extrapol_var_at_bdys, &
         Stop_if_close_to_bdy, Copy_lfnout_to_lfn, Reinit_level_set_fast_dist, Check_isolated_negative_lfn, &
         Compute_active_front_masks, Expand_diagnostic_band
+    use ignition_line_mod, only : ignition_line_t
     use namelist_mod, only : namelist_t
     use ros_mod, only : ros_t
     use state_mod, only: state_fire_t, N_POINTS_IN_HALO
-    use stderrout_mod, only : Print_message
+    use stderrout_mod, only : Print_message, Stop_simulation
 
 #ifdef DM_PARALLEL
     use mpi_mod, only : Do_halo_exchange_with_corners
@@ -33,6 +34,7 @@
       real :: tbound, time_start
       logical :: do_fastdist, has_pre_reinit_mask, reinit_scheduled
       character (len = 128) :: msg
+      real :: tbound, time_start, time_end, ignition_time
       logical, parameter :: DEBUG_LOCAL = .false.
 
 
@@ -47,9 +49,16 @@
       jfms = grid%jfms
       jfme = grid%jfme
 
-      time_start = grid%itimestep * grid%dt
+      if (grid%itimestep < 1) call Stop_simulation ('Fire advance requires itimestep >= 1')
+      ! Advance_state increments first, so itimestep indexes the interval end.
+      ! Keep this counter for FMC and coupling; the first interval is [0,dt].
+      time_start = (grid%itimestep - 1) * grid%dt
+      ! Form the endpoint with the same multiplication used for ignition times
+      ! and the driver clock, avoiding a differently rounded time_start + dt.
+      time_end = grid%itimestep * grid%dt
+
       do_fastdist = config_flags%fast_dist_reinit_opt > 0 .and. grid%itimestep > 0 .and. &
-          mod (grid%itimestep, config_flags%fast_dist_reinit_freq) == 0
+          mod (grid%itimestep - 1, config_flags%fast_dist_reinit_freq) == 0
       reinit_scheduled = do_fastdist .or. config_flags%fire_lsm_reinit
       exact_active_front_calls = 0
       has_pre_reinit_mask = .false.
@@ -154,8 +163,16 @@
 
       if (config_flags%check_isolated_neg_lfn > 0) &
           call Check_isolated_negative_lfn (grid, mode = config_flags%check_isolated_neg_lfn)
+      ! Install an aligned perimeter at the inclusive interval end. It begins
+      ! propagating next step; zero-time perimeters were installed at initialization.
+      ! Mid-step activation would age fuel without proportional propagation.
+      ! Check_nml rejects it pending a separate review of split advances.
+      if (config_flags%fire_is_real_perim .and. .not. grid%fire_perimeter_ignited) then
+        ignition_time = anint (config_flags%fire_ignition_start_time1 / grid%dt) * grid%dt
+        if (ignition_time <= time_end) call grid%Ignite_fire_perimeter (ignition_time)
+      end if
  
-      if (DEBUG_LOCAL) call Print_message ('calling Ignite_prescribed_fires...')
+      if (DEBUG_LOCAL) call Print_message ('calling Ignite_fire_line...')
       !$OMP PARALLEL DO   &
       !$OMP PRIVATE (ij, ifts, ifte, jfts, jfte)
       do ij = 1, grid%num_tiles
@@ -164,7 +181,10 @@
         jfts = grid%j_start(ij)
         jfte = grid%j_end(ij)
 
-        call Ignite_prescribed_fires (grid, config_flags, time_start, ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde)
+        if (.not. config_flags%fire_is_real_perim) &
+            call Ignite_fire_line (grid%ignition_lines, config_flags%fire_num_ignitions, time_start, time_end, &
+                ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, grid%lons, grid%lats, grid%unit_fxlong, &
+                grid%unit_fxlat, grid%lfn, grid%tign_g)
       end do
       !$OMP END PARALLEL DO
 
@@ -181,6 +201,16 @@
         exact_active_front_calls = exact_active_front_calls + 1
         if (.not. has_pre_reinit_mask) call Update_ros_lfn_error (grid, grid%lfn_diag%active_front_mask)
       end if
+      ! Synchronize ignition changes above, then refresh physical boundaries
+      ! before subcell fuel-area and ignition-age interpolation.
+      call Extrapol_var_at_bdys (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
+          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, grid%lfn)
+      ! With finite positive lfn throughout the boundary stencil, these ignition
+      ! times do not contribute to fuel consumption. Refresh for consistency.
+      ! The boundary guard precedes ignition, so newly installed geometry still
+      ! needs separate review before assuming this condition at every boundary.
+      call Extrapol_var_at_bdys (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
+          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, grid%tign_g)
 
       if (DEBUG_LOCAL) call Print_message ('calling Calc_fuel_left...')
       !$OMP PARALLEL DO   &
@@ -191,7 +221,7 @@
         jfts = grid%j_start(ij)
         jfte = grid%j_end(ij)
         call Calc_fuel_left (ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, ifts, ifte, jfts, jfte, &
-            grid%lfn, grid%tign_g, grid%fuel_time, time_start + grid%dt, grid%dt, grid%fuel_frac, grid%fire_area, &
+            grid%lfn, grid%tign_g, grid%fuel_time, time_end, grid%dt, grid%fuel_frac, grid%fire_area, &
             grid%fire_area_change_rate, grid%fuel_frac_burnt_dt)
       end do
       !$OMP END PARALLEL DO
@@ -307,7 +337,26 @@
           ignited_tile(ignitions_done) = ignited
         end do
       end if
+    subroutine Ignite_fire_line (ignition_lines, num_ignitions, time_start, time_end, &
+        ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, lons, lats, unit_fxlong, unit_fxlat, lfn, tign)
 
-    end subroutine Ignite_prescribed_fires
+      implicit none
+
+      type (ignition_line_t), intent (in) :: ignition_lines
+      integer, intent (in) :: num_ignitions, ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
+      real, intent (in) :: time_start, time_end, unit_fxlong, unit_fxlat
+      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: lons, lats
+      real, dimension(ifms:ifme, jfms:jfme), intent (in out) :: lfn, tign
+
+      integer :: ig, ignited
+
+
+      ! Apply each prescribed line; this expansion is separate from propagation.
+      do ig = 1, num_ignitions
+        call ignition_lines%Ignite_fire (ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+            ig, time_start, time_end, lons, lats, unit_fxlong, unit_fxlat, lfn, tign, ignited)
+      end do
+
+    end subroutine Ignite_fire_line
 
   end module fire_model_mod

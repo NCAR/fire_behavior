@@ -1,5 +1,7 @@
   module state_mod
 
+    use, intrinsic :: iso_fortran_env, only : REAL32, REAL64
+
 #ifdef DM_PARALLEL
     use mpi
 #endif
@@ -9,8 +11,10 @@
     use fuel_mod, only : fuel_t, FUEL_ANDERSON, Crosswalk_from_scottburgan_to_anderson
     use geogrid_mod, only : geogrid_t
     use ignition_line_mod, only : ignition_line_t
+    use interp_mod, only : VINTERP_WINDS_FROM_3D_WINDS, VINTERP_WINDS_FROM_10M_WINDS
     use namelist_mod, only : namelist_t
-    use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, Add_netcdf_var_mpi, NAME_DIM_X, NAME_DIM_Y
+    use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, Add_netcdf_var_mpi, &
+        NAME_DIM_X, NAME_DIM_Y, NF90_FILL_FLOAT
     use proj_lc_mod, only : proj_lc_t
     use ros_mod, only : ros_t
     use stderrout_mod, only : Stop_simulation, Print_message
@@ -23,6 +27,8 @@
     private
 
     public :: lfn_diag_t, state_fire_t, N_POINTS_IN_HALO
+
+    integer, parameter :: INIT_MODE_NONE = 0, INIT_MODE_GEOGRID = 1, INIT_MODE_WRF = 2, INIT_MODE_IDEAL = 3, INIT_MODE_RESTART = 4
 
     integer, parameter :: N_POINTS_IN_HALO = 5, N_DIMS = 2
     logical, dimension(2), parameter :: PERIODS = [ .false., .false. ]
@@ -73,10 +79,12 @@
       real, dimension(:, :), allocatable :: fuel_load_g ! [kg m-2]
       real, dimension(:, :), allocatable :: flame_length ! "fire flame length" "m"
       real, dimension(:, :), allocatable :: tign_g ! "ignition time on ground" "s"
-      real, dimension(:, :), allocatable :: fuel_frac ! "fuel remaining" "1"
+      ! Retain small consumption increments when subtracting nearly-one fractions.
+      real(REAL64), dimension(:, :), allocatable :: fuel_frac ! "fuel remaining" "1"
       real, dimension(:, :), allocatable :: fire_area ! "fraction of cell area on fire" "1"
       real, dimension(:, :), allocatable :: fire_area_change_rate ! change in burned-area fraction per second "s-1"
       real, dimension(:, :), allocatable :: fuel_frac_burnt_dt ! "fraction of fuel burnt on current dt" "-"
+      real(REAL64), dimension(:, :), allocatable :: fuel_frac_burnt_dt ! "fraction of fuel burnt on current dt" "-"
       real, dimension(:, :), allocatable :: fgrnhfx ! "heat flux from ground fire" "W/m^2"
       real, dimension(:, :), allocatable :: fgrnqfx ! "moisture flux from ground fire" "W/m^2"
       real, dimension(:, :), allocatable :: fcanhfx ! "heat flux from crown fire" "W/m^2"
@@ -119,6 +127,11 @@
 
         ! Output
       integer :: output_level
+      integer :: restart_step_interval = -1
+      logical :: is_restart_output_initialized = .false.
+        ! Resolved initialization path; supplied grid data can override ideal_opt.
+      integer :: init_mode = INIT_MODE_NONE
+      logical :: fire_perimeter_ignited = .false.
 
         ! For MPI tasks
       integer :: cfbm_comm ! The MPI communicator before the domain decomposition
@@ -129,23 +142,69 @@
     contains
       procedure, public :: Allocate_vars => Allocate_vars
       procedure, public :: Apply_wafs => Apply_wafs
+      procedure, public :: Check_model_clock => Check_model_clock
       procedure, public :: Convert_sb_to_ander => Convert_scottburgan_to_anderson
       procedure, public :: Handle_output => Handle_output
+      procedure, public :: Handle_restart => Handle_restart
       procedure, public :: Handle_wrfdata_update => Handle_wrfdata_update
       procedure, public :: Init_fuel_vars => Init_fuel_vars
       procedure, public :: Initialization => Init_domain
       procedure, public :: Init_ignition_lines => Init_ignition_lines
+      procedure, public :: Init_fire_perimeter => Init_fire_perimeter
+      procedure, public :: Ignite_fire_perimeter => Ignite_fire_perimeter
       procedure :: Init_latlons => Init_latlons
       procedure :: Init_tiles => Init_tiles
       procedure :: Init_tiles_in_wrf => Init_tiles_in_wrf
       procedure :: Interpolate_vars_atm_to_fire => Interpolate_vars_atm_to_fire
       procedure, public :: Print => Print_domain ! private
       procedure, public :: Print_tiles => Print_tiles
+      procedure, public :: Read_restart => Read_restart
       procedure, public :: Save_state => Save_state
       procedure, public :: Set_vars_to_default => Set_vars_to_default
       procedure, public :: Set_mpi_comm_cfbm => Set_mpi_comm_cfbm
       procedure, public :: Set_time_stamps => Set_time_stamps
+      procedure, public :: Write_restart => Write_restart
     end type state_fire_t
+
+    interface
+      module function Build_restart_file_name (restart_datetime) result (file_restart)
+        character (len = *), intent (in) :: restart_datetime
+        character (len = :), allocatable :: file_restart
+      end function Build_restart_file_name
+
+      module subroutine Init_restart_dimensions (this, restart_file, ids0, ide0, jds0, jde0, ips, ipe, jps, jpe)
+        class (state_fire_t), intent (in out) :: this
+        character (len = *), intent (in) :: restart_file
+        integer, intent (out) :: ids0, ide0, jds0, jde0, ips, ipe, jps, jpe
+      end subroutine Init_restart_dimensions
+
+      module subroutine Init_restart_projection (this, restart_file, proj)
+        class (state_fire_t), intent (in out) :: this
+        character (len = *), intent (in) :: restart_file
+        type (proj_lc_t), intent (out) :: proj
+      end subroutine Init_restart_projection
+
+      module subroutine Read_restart_static_fields (this, restart_file)
+        class (state_fire_t), intent (in out) :: this
+        character (len = *), intent (in) :: restart_file
+      end subroutine Read_restart_static_fields
+
+      module subroutine Read_restart (this, config_flags)
+        class (state_fire_t), intent (in out) :: this
+        type (namelist_t), intent (in) :: config_flags
+      end subroutine Read_restart
+
+      module subroutine Handle_restart (this, config_flags, initialize)
+        class (state_fire_t), intent (in out) :: this
+        type (namelist_t), intent (in) :: config_flags
+        logical, intent (in), optional :: initialize
+      end subroutine Handle_restart
+
+      module subroutine Write_restart (this, config_flags)
+        class (state_fire_t), intent (in) :: this
+        type (namelist_t), intent (in) :: config_flags
+      end subroutine Write_restart
+    end interface
 
   contains
 
@@ -297,6 +356,21 @@
 
     end subroutine Convert_scottburgan_to_anderson
 
+    subroutine Check_model_clock (this)
+
+      implicit none
+
+      class (state_fire_t), intent (in) :: this
+
+      type (datetime_t) :: datetime_check
+
+
+      datetime_check = this%datetime_start
+      call datetime_check%Add_seconds (this%itimestep * this%dt)
+      if (datetime_check /= this%datetime_now) call Stop_simulation ('Model clock is inconsistent with itimestep and dt')
+
+    end subroutine Check_model_clock
+
     subroutine Handle_output (this, config_flags)
 
       implicit none
@@ -328,6 +402,8 @@
 
       if (DEBUG_LOCAL) call Print_message ('Entering Handle_wrfdata_update...')
 
+      ! Check_nml requires aligned update times for this equality-based schedule.
+      ! Intentional skips and output/restart timing need a separate scheduling review.
       If_update_atm: if (this%datetime_now == this%datetime_next_atm_update) then
         if (DEBUG_LOCAL) call Print_message ('  Updating WRF atm state...')
         if (DEBUG_LOCAL) call this%datetime_now%Print_datetime ()
@@ -366,37 +442,50 @@
       real, intent (in), optional :: cen_lat, cen_lon, truelat1, truelat2, stand_lon, dx, dy
       real, dimension(:, :), intent (in), optional :: nfuel_cat, zsf, dzdxf, dzdyf
 
-      integer, parameter :: INIT_MODE_NONE = 0, INIT_MODE_GEOGRID = 1, INIT_MODE_WRF = 2, INIT_MODE_IDEAL = 3
+      type (datetime_t) :: datetime_restart
       type (proj_lc_t) :: proj
       logical, parameter :: DEBUG_LOCAL = .false.
-      integer :: ids0, ide0, jds0, jde0, i, j, init_mode, px, py, ntasks, ierr, cart_comm, rank, ips, ipe, jps, jpe, is_lfn_init_allocated
+      logical :: has_wrf_metadata
+      integer :: ids0, ide0, jds0, jde0, i, j, px, py, ntasks, ierr, cart_comm, rank, ips, ipe, jps, jpe, &
+          is_lfn_init_allocated
       integer, dimension(2) :: coords
       character (len = 300) :: msg
+      character (len = :), allocatable :: file_restart
 
 
       if (DEBUG_LOCAL) call Print_message ('Entering Init_domain...')
 
-      init_mode = INIT_MODE_NONE
-      if (config_flags%ideal_opt == 1) init_mode = INIT_MODE_IDEAL
-      if (present (geogrid)) init_mode = INIT_MODE_GEOGRID
-      if (present (ifds) .and. present (ifde) .and. present (ifms) .and. present (ifme) .and. present (ifps) .and. present (ifpe) .and. &
-          present (jfds) .and. present (jfde) .and. present (jfms) .and. present (jfme) .and. present (jfps) .and. present (jfpe) .and. &
-          present (kfds) .and. present (kfde) .and. present (kfms) .and. present (kfme) .and. present (kfps) .and. present (kfpe) .and. &
-          present (kfts) .and. present (kfte) .and. present (ide) .and. present (jde) .and. &
-          present (cen_lat) .and. present (cen_lon) .and. present (truelat1) .and. present (truelat2) .and. present (stand_lon) .and. &
-          present (dx) .and. present (dy) .and. present (sr_x) .and. present (sr_y) .and. present (nfuel_cat) .and. present (zsf) .and. &
-          present (dzdxf) .and. present (dzdyf)) &
-          init_mode = INIT_MODE_WRF
+      has_wrf_metadata = present (ifds) .and. present (ifde) .and. present (ifms) .and. present (ifme) .and. &
+          present (ifps) .and. present (ifpe) .and. present (jfds) .and. present (jfde) .and. present (jfms) .and. &
+          present (jfme) .and. present (jfps) .and. present (jfpe) .and. present (kfds) .and. present (kfde) .and. &
+          present (kfms) .and. present (kfme) .and. present (kfps) .and. present (kfpe) .and. present (kfts) .and. &
+          present (kfte) .and. present (ide) .and. present (jde) .and. present (cen_lat) .and. present (cen_lon) .and. &
+          present (truelat1) .and. present (truelat2) .and. present (stand_lon) .and. present (dx) .and. present (dy) .and. &
+          present (sr_x) .and. present (sr_y) .and. present (nfuel_cat) .and. present (zsf) .and. present (dzdxf) .and. &
+          present (dzdyf)
 
-      if (init_mode == INIT_MODE_NONE) &
+      if (config_flags%ideal_opt == 0 .and. config_flags%restart .and. .not. present (geogrid) .and. &
+          .not. has_wrf_metadata) then
+        datetime_restart = datetime_t (config_flags%start_year, config_flags%start_month, config_flags%start_day, &
+            config_flags%start_hour, config_flags%start_minute, config_flags%start_second)
+        file_restart = Build_restart_file_name (datetime_restart%datetime)
+      end if
+
+      this%init_mode = INIT_MODE_NONE
+      if (config_flags%ideal_opt == 1) this%init_mode = INIT_MODE_IDEAL
+      if (present (geogrid)) this%init_mode = INIT_MODE_GEOGRID
+      if (allocated (file_restart)) this%init_mode = INIT_MODE_RESTART
+      if (has_wrf_metadata) this%init_mode = INIT_MODE_WRF
+
+      if (this%init_mode == INIT_MODE_NONE) &
           call Stop_simulation ('Not enough information to initialize domain')
 
         ! Set dimensions
       if (DEBUG_LOCAL) call Print_message ('  Setting dimensions...')
-      Set_dims: select case (init_mode)
-        case (INIT_MODE_GEOGRID, INIT_MODE_IDEAL)
+      Set_dims: select case (this%init_mode)
+        case (INIT_MODE_GEOGRID, INIT_MODE_IDEAL, INIT_MODE_RESTART)
 
-          if (init_mode == INIT_MODE_GEOGRID) then
+          if (this%init_mode == INIT_MODE_GEOGRID) then
 
             ids0 = geogrid%ifds
             ide0 = geogrid%ifde
@@ -453,7 +542,7 @@
             jpe = jde0
 #endif
 
-          else if (init_mode == INIT_MODE_IDEAL) then
+          else if (this%init_mode == INIT_MODE_IDEAL) then
 
             ids0 = 1
             ide0 = config_flags%nx
@@ -489,6 +578,9 @@
             jps = jds0
             jpe = jde0
 #endif
+          else if (this%init_mode == INIT_MODE_RESTART) then
+
+            call Init_restart_dimensions (this, trim (file_restart), ids0, ide0, jds0, jde0, ips, ipe, jps, jpe)
           end if 
 
           this%ifds = ids0
@@ -579,7 +671,7 @@
 
         ! Set projection
       if (DEBUG_LOCAL) call Print_message ('  Setting projection...')
-      Set_proj: select case (init_mode)
+      Set_proj: select case (this%init_mode)
         case (INIT_MODE_GEOGRID)
           proj = geogrid%Get_atm_proj ()
           call this%Init_latlons (proj, srx = geogrid%sr_x, sry = geogrid%sr_y)
@@ -614,6 +706,9 @@
 
           call this%Init_latlons (proj)
 
+        case (INIT_MODE_RESTART)
+          call Init_restart_projection (this, trim (file_restart), proj)
+
         case default
           call Stop_simulation ('Not ready to complete fire state initialization 2')
 
@@ -625,7 +720,7 @@
       call this%Set_vars_to_default (config_flags)
 
       if (DEBUG_LOCAL) call Print_message ('  Setting topo and fuels...')
-      Set_topo_fuels: select case (init_mode)
+      Set_topo_fuels: select case (this%init_mode)
         case (INIT_MODE_GEOGRID)
           this%zsf(this%ifps:this%ifpe, this%jfps:this%jfpe) = geogrid%elevations
           this%dzdxf(this%ifps:this%ifpe, this%jfps:this%jfpe) = geogrid%dz_dxs
@@ -634,9 +729,9 @@
 
           if (config_flags%fire_is_real_perim) then
             if (allocated (geogrid%lfn_init)) then
-              this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe) = geogrid%lfn_init
+              call this%Init_fire_perimeter (geogrid%lfn_init, config_flags%fire_ignition_start_time1)
             else
-              Call Stop_simulation ('Attenting to initialize fire from given  perimeter but no initialization data present')
+              call Stop_simulation ('Attempting to initialize fire from a supplied perimeter without initialization data')
             end if
           end if
 
@@ -664,12 +759,15 @@
           if (config_flags%fire_is_real_perim) &
               call Stop_simulation ('Not ready to initialize from fire perimeter in idealized mode')
 
+        case (INIT_MODE_RESTART)
+          call Read_restart_static_fields (this, trim (file_restart))
+
         case default
           call Stop_simulation ('Not ready to complete fire state initialization 3')
 
       end select Set_topo_fuels
 
-      if (config_flags%fuel_opt == FUEL_ANDERSON) call this%Convert_sb_to_ander ()
+      if (config_flags%fuel_opt == FUEL_ANDERSON .and. this%init_mode /= INIT_MODE_RESTART) call this%Convert_sb_to_ander ()
 
         ! Set clock
       if (DEBUG_LOCAL) call Print_message ('  Setting clock...')
@@ -729,6 +827,56 @@
       call this%ignition_lines%Init (config_flags)
 
     end subroutine Init_ignition_lines
+
+    subroutine Init_fire_perimeter (this, lfn_initial, activation_time)
+
+      implicit none
+
+      class (state_fire_t), intent (in out) :: this
+      real, dimension(:, :), intent (in) :: lfn_initial
+      real, intent (in) :: activation_time
+
+      real :: ignition_time
+      character (len = 160) :: msg
+
+
+      ! Check_nml admits only roundoff-sized offsets from a fire-step boundary.
+      ! Use that boundary for both initial activation and subsequent ignition.
+      ignition_time = anint (activation_time / this%dt) * this%dt
+      if (ignition_time /= activation_time) then
+        write (msg, '(a,es16.8,a,es16.8)') 'Perimeter ignition requested at ', activation_time, ' s; using ', ignition_time
+        call Print_message (msg)
+      end if
+
+      if (size (lfn_initial, 1) /= this%ifpe - this%ifps + 1 .or. &
+          size (lfn_initial, 2) /= this%jfpe - this%jfps + 1) &
+          call Stop_simulation ('Observed perimeter dimensions do not match the local fire patch')
+
+      this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe) = lfn_initial
+      this%fire_perimeter_ignited = .false.
+      ! A zero-time perimeter must already be present in the initial output.
+      if (ignition_time == 0.0) call this%Ignite_fire_perimeter (0.0)
+
+    end subroutine Init_fire_perimeter
+
+    subroutine Ignite_fire_perimeter (this, activation_time)
+
+      implicit none
+
+      class (state_fire_t), intent (in out) :: this
+      real, intent (in) :: activation_time
+
+
+      if (this%fire_perimeter_ignited) return
+
+      this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) = &
+          this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe)
+      where (this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) <= 0.0)
+        this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe) = activation_time
+      end where
+      this%fire_perimeter_ignited = .true.
+
+    end subroutine Ignite_fire_perimeter
 
     subroutine Init_latlons (this, proj, srx, sry)
 
@@ -861,35 +1009,53 @@
       if (.not. allocated (this%lats) .or. .not. allocated (this%lons)) &
           call Stop_simulation ('Init lats/lons before calling hinterp atm variables')
 
+      ! The vertical wind profile uses roughness interpolated to the fire grid.
       call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
-          config_flags%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
-          'ua', config_flags%hinterp_opt, this%uf)
+          this%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
+          'z0', config_flags%hinterp_opt, this%fz0)
+
+      select case (config_flags%wind_vinterp_opt)
+        case (VINTERP_WINDS_FROM_3D_WINDS)
+          call wrf%Interp_winds2grid (this%lats, this%lons, this%fz0, this%ifms, this%ifme, this%jfms, this%jfme, &
+              this%ifps, this%ifpe, this%jfps, this%jfpe, this%num_tiles, &
+              this%i_start, this%i_end, this%j_start, this%j_end, config_flags, this%uf, this%vf)
+
+        case (VINTERP_WINDS_FROM_10M_WINDS)
+          ! Map the loaded 10 m winds directly, then apply fuel wind adjustment.
+          call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
+              this%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
+              'u10', config_flags%hinterp_opt, this%uf)
+
+          call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
+              this%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
+              'v10', config_flags%hinterp_opt, this%vf)
+
+          call this%Apply_wafs ()
+          call wrf%Destroy_u10 ()
+          call wrf%Destroy_v10 ()
+
+        case default
+          call Stop_simulation ('Error: wrong wind_vinterp_opt')
+
+      end select
 
       call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
-          config_flags%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
-          'va', config_flags%hinterp_opt, this%vf)
-
-      if (config_flags%wind_vinterp_opt == 1) then
-        call this%Apply_wafs ()
-        call wrf%Destroy_u10 ()
-        call wrf%Destroy_v10 ()
-      end if
-
-      call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
-          config_flags%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
+          this%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
           't2', config_flags%hinterp_opt, this%fire_t2)
 
       call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
-          config_flags%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
+          this%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
           'q2', config_flags%hinterp_opt, this%fire_q2)
 
       call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
-          config_flags%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
+          this%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
           'psfc', config_flags%hinterp_opt, this%fire_psfc)
 
       call wrf%Interp_var2grid (this%lats, this%lons, this%ifms, this%ifme, this%jfms, this%jfme, &
-          config_flags%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
+          this%num_tiles, this%i_start, this%i_end, this%j_start, this%j_end, &
           'rain', config_flags%hinterp_opt, this%fire_rain)
+
+      call wrf%Destroy_z0 ()
 
     end subroutine Interpolate_vars_atm_to_fire
 
@@ -973,61 +1139,65 @@
 
       if (DEBUG_LOCAL) call Print_message ('  Saving variables...')
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'lats', &
-          this%lats(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%lats(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'degrees_north', 'fire-grid cell-center latitude')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'lons', &
-          this%lons(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%lons(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'degrees_east', 'fire-grid cell-center longitude')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fgrnhfx', &
-          this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'W m-2', 'ground fire sensible heat flux')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fgrnqfx', &
-          this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'W m-2', 'ground fire latent heat flux')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_area', &
-          this%fire_area(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fire_area(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', 'fire-area fraction within cell')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fuel_frac_burnt_dt', &
-          this%fuel_frac_burnt_dt(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          real(this%fuel_frac_burnt_dt(this%ifps:this%ifpe, this%jfps:this%jfpe), REAL32), NF90_FILL_FLOAT, '1', &
+          'fuel fraction burned during current fire timestep')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fuel_frac', &
-          this%fuel_frac(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          real(this%fuel_frac(this%ifps:this%ifpe, this%jfps:this%jfpe), REAL32), NF90_FILL_FLOAT, '1', 'remaining fuel fraction')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'emis_smoke', &
-          this%emis_smoke(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%emis_smoke(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'kg m-2', &
+          'fire particulate emissions per cell area during current timestep')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_t2', &
-          this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'K', 'air temperature at 2 m')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_q2', &
-          this%fire_q2(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fire_q2(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'kg kg-1', &
+          'water-vapor mixing ratio at 2 m (legacy variable name)')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_psfc', &
-          this%fire_psfc(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fire_psfc(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'Pa', 'surface air pressure')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_rain', &
-          this%fire_rain(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fire_rain(this%ifps:this%ifpe, this%jfps:this%jfpe), fill_value=NF90_FILL_FLOAT, &
+          long_name='standalone accumulated precipitation; coupled-driver units unresolved')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fz0', &
-          this%fz0(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fz0(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'm', 'surface roughness length')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fmc_g', &
-          this%fmc_g(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%fmc_g(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'kg kg-1', 'ground fuel moisture content')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'uf', &
-          this%uf(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%uf(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'm s-1', 'eastward wind used by fire spread')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'vf', &
-          this%vf(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%vf(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'm s-1', 'northward wind used by fire spread')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'zsf', &
-          this%zsf(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%zsf(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'm', 'fire-grid terrain height')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'lfn', &
-          this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, 'm', 'signed level-set distance to fire perimeter')
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'nfuel_cat', &
-          this%nfuel_cat(this%ifps:this%ifpe, this%jfps:this%jfpe))
+          this%nfuel_cat(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', 'fuel category identifier')
 
       if (this%output_level > 0) then
           call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'ros', &
@@ -1052,10 +1222,12 @@
               'ros_lfn_error_front', this%lfn_diag%ros_lfn_error_front(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
           call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'grad_norm_ls', &
-              this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe))
+              this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
+              'level-set gradient norm used during propagation')
 
           call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'grad_norm_reinit', &
-              this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
+              this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
+              'level-set gradient norm used during reinitialization')
 
           call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
               'lfn_pre_reinit_dbg', this%lfn_diag%lfn_pre_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
@@ -1132,6 +1304,25 @@
 
       this%fuel_frac(this%ifps:this%ifpe, this%jfps:this%jfpe) = 1.0
       this%fire_area(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
+      this%fuel_frac_burnt_dt(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
+      this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
+      this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
+      this%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      this%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+
+      ! Fill values mark unavailable atmospheric output; they are not valid FMC inputs.
+      ! Atmospheric forcing must replace them before the moisture model advances.
+      this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      this%fire_q2(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      this%fire_psfc(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      this%fire_rain(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      this%fz0(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      if (this%init_mode == INIT_MODE_IDEAL) then
+        this%fire_t2_old(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+        this%fire_q2_old(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+        this%fire_psfc_old(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+        this%fire_rain_old(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      end if
 
       this%emis_smoke = 0.0
 
