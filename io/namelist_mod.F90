@@ -589,8 +589,8 @@
           fast_dist_reinit_opt, fast_dist_reinit_freq, fire_viscosity_ngp, wind_vinterp_opt, hinterp_opt, ideal_opt, devel_opt, &
           fuel_opt, ros_opt, fmc_opt, emis_opt, fmoist_freq
       real :: fire_atm_feedback, fire_viscosity, fire_lsm_zcoupling_ref, fire_viscosity_bg, fire_viscosity_band, &
-          fmoist_dt, fire_wind_height, frac_fburnt_to_smoke, fuelmc_g, fuelmc_g_live, fuelmc_g_woody, fuelmc_c, reinit_pseudot_coef &
-          reinit_pseudot_rate, reinit_pseudot_cfl
+          fmoist_dt, fire_wind_height, frac_fburnt_to_smoke, fuelmc_g, fuelmc_g_live, fuelmc_g_woody, fuelmc_c, & 
+          reinit_pseudot_coef, reinit_pseudot_rate, reinit_pseudot_cfl
       logical :: fire_lsm_reinit, fire_lsm_zcoupling, fmoist_run, fire_is_real_perim, &
           fast_dist_reinit_at_startup
 
@@ -614,7 +614,8 @@
           fire_lsm_band_ngp, fire_lsm_zcoupling, fire_lsm_zcoupling_ref, &
           fire_viscosity_bg, fire_viscosity_band, &
           fire_viscosity_ngp, fmoist_run, fmoist_freq, fmoist_dt, fire_wind_height, fire_is_real_perim, &
-          frac_fburnt_to_smoke, fuelmc_g, fuelmc_g_live, fuelmc_g_woody, fuelmc_c, ideal_opt, devel_opt, fuel_opt, ros_opt, fmc_opt, emis_opt, &
+          frac_fburnt_to_smoke, fuelmc_g, fuelmc_g_live, fuelmc_g_woody, fuelmc_c, ideal_opt, devel_opt, & 
+          fuel_opt, ros_opt, fmc_opt, emis_opt, &
           wind_vinterp_opt, hinterp_opt, reinit_pseudot_coef, reinit_pseudot_rate, reinit_pseudot_cfl, &
             ! Ignitions
           fire_num_ignitions, &
