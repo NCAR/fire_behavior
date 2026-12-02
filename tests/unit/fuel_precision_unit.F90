@@ -15,7 +15,9 @@ program fuel_precision_unit
   implicit none
 
   type(state_fire_t) :: grid
+  real, parameter :: dt = 0.25  ! Fire timestep [s].
   real :: lfn(5,5), tign(5,5), fuel_time(5,5), fire_area(5,5), time_now
+  real :: fire_area_change_rate(5,5)
   real(REAL64) :: expected_remaining, expected_burnt, previous_remaining, burnt_sum
   integer :: step, ierr
 
@@ -32,14 +34,17 @@ program fuel_precision_unit
   ! wind, projection, perimeter geometry, or MPI decomposition difference.
   lfn = -1.0
   tign = 0.0
+  ! The cell is already fully burning, so fuel decays at constant burned area.
+  fire_area = 1.0
   fuel_time = 1000000.0
   grid%fuel_frac = 1.0_REAL64
   previous_remaining = 1.0_REAL64
   burnt_sum = 0.0_REAL64
   do step = 1, 4
-    time_now = 0.25 * step
+    time_now = dt * step
     call Calc_fuel_left(1,5,1,5,3,3,3,3,3,3,3,3,lfn,tign,fuel_time,time_now, &
-        grid%fuel_frac,fire_area,grid%fuel_frac_burnt_dt)
+        dt=dt, fuel_frac=grid%fuel_frac, fire_area=fire_area, &
+        fire_area_change_rate=fire_area_change_rate, fuel_frac_burnt_dt=grid%fuel_frac_burnt_dt)
     expected_remaining = exp(-real(time_now, REAL64) / 1000000.0_REAL64)
     expected_burnt = previous_remaining - expected_remaining
     if (abs(grid%fuel_frac_burnt_dt(3,3) - expected_burnt) > 1.0e-8_REAL64 * expected_burnt) &
@@ -47,6 +52,7 @@ program fuel_precision_unit
     if (abs(grid%fuel_frac(3,3) - expected_remaining) > 1.0e-14_REAL64) &
         error stop 'remaining fuel differs from exponential decay'
     if (fire_area(3,3) /= 1.0) error stop 'uniformly burning cell lost its area'
+    if (fire_area_change_rate(3,3) /= 0.0) error stop 'fully burning cell changed burned area'
     burnt_sum = burnt_sum + grid%fuel_frac_burnt_dt(3,3)
     previous_remaining = expected_remaining
   end do
@@ -55,9 +61,12 @@ program fuel_precision_unit
 
   ! The same routine must leave unignited fuel exactly intact.
   lfn = 1.0
+  fire_area = 0.0
   grid%fuel_frac = 1.0_REAL64
   call Calc_fuel_left(1,5,1,5,3,3,3,3,3,3,3,3,lfn,tign,fuel_time,time_now, &
-      grid%fuel_frac,fire_area,grid%fuel_frac_burnt_dt)
+      dt=dt, fuel_frac=grid%fuel_frac, fire_area=fire_area, &
+      fire_area_change_rate=fire_area_change_rate, fuel_frac_burnt_dt=grid%fuel_frac_burnt_dt)
+  if (fire_area_change_rate(3,3) /= 0.0) error stop 'unignited cell changed burned area'
   if (grid%fuel_frac(3,3) /= 1.0_REAL64 .or. grid%fuel_frac_burnt_dt(3,3) /= 0.0_REAL64) &
       error stop 'unignited cell consumed fuel'
 
