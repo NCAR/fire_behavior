@@ -177,7 +177,7 @@
               ! No need to recalculate if FMC does not change
             bmst = fmc_g(i, j) / (1.0 + fmc_g(i, j))
               !  fuelload without moisture
-            fuelloadm = (1.0 - bmst) * fuels%Calc_effective_dead_load(k, this%fuelmc_g_live)
+            fuelloadm = fuels%Calc_effective_dead_load(k, this%fuelmc_g_live) ! bugfix: removed (1-bmst) for Anderson fuels
             fuelload = fuelloadm * (0.3048) ** 2 * 2.205 ! to lb/ft^2
             fueldepth = fuels%fueldepthm(k) / 0.3048 ! to ft
               ! packing ratio
