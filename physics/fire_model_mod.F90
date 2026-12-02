@@ -31,7 +31,6 @@
 
       integer :: ij, ifds, ifde, jfds, jfde, ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
       integer :: exact_active_front_calls
-      real :: tbound, time_start
       logical :: do_fastdist, has_pre_reinit_mask, reinit_scheduled
       character (len = 128) :: msg
       real :: tbound, time_start, time_end, ignition_time
@@ -122,7 +121,7 @@
         jfte = grid%j_end(ij)
 
         call Calc_flame_length (ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, &
-            grid%ros, grid%ros_param%iboros, grid%flame_length, grid%fire_area)
+            grid%ros, grid%ros_param%iboros, grid%flame_length, grid%ros_front, grid%fire_area)
       end do
       !$OMP END PARALLEL DO
 
@@ -337,6 +336,9 @@
           ignited_tile(ignitions_done) = ignited
         end do
       end if
+
+    end subroutine Ignite_prescribed_fires
+
     subroutine Ignite_fire_line (ignition_lines, num_ignitions, time_start, time_end, &
         ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, lons, lats, unit_fxlong, unit_fxlat, lfn, tign)
 

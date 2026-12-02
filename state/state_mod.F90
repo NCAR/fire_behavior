@@ -82,12 +82,12 @@
       real, dimension(:, :), allocatable :: lfn_out
       real, dimension(:, :), allocatable :: fuel_load_g ! [kg m-2]
       real, dimension(:, :), allocatable :: flame_length ! "fire flame length" "m"
+      real, dimension(:, :), allocatable :: ros_front ! Spread rate in partially burned cells [m s-1].
       real, dimension(:, :), allocatable :: tign_g ! "ignition time on ground" "s"
       ! Retain small consumption increments when subtracting nearly-one fractions.
       real(REAL64), dimension(:, :), allocatable :: fuel_frac ! "fuel remaining" "1"
       real, dimension(:, :), allocatable :: fire_area ! "fraction of cell area on fire" "1"
       real, dimension(:, :), allocatable :: fire_area_change_rate ! change in burned-area fraction per second "s-1"
-      real, dimension(:, :), allocatable :: fuel_frac_burnt_dt ! "fraction of fuel burnt on current dt" "-"
       real(REAL64), dimension(:, :), allocatable :: fuel_frac_burnt_dt ! "fraction of fuel burnt on current dt" "-"
       real, dimension(:, :), allocatable :: fgrnhfx ! "heat flux from ground fire" "W/m^2"
       real, dimension(:, :), allocatable :: fgrnqfx ! "moisture flux from ground fire" "W/m^2"
@@ -276,6 +276,7 @@
       allocate (this%lfn_out(ifms:ifme, jfms:jfme))
       allocate (this%fuel_load_g(ifms:ifme, jfms:jfme))
       allocate (this%flame_length(ifms:ifme, jfms:jfme))
+      allocate (this%ros_front(ifms:ifme, jfms:jfme), source=0.0)
       allocate (this%tign_g(ifms:ifme, jfms:jfme))
       allocate (this%fuel_frac(ifms:ifme, jfms:jfme))
       allocate (this%fire_area(ifms:ifme, jfms:jfme))
@@ -1327,9 +1328,10 @@
       this%fuel_frac_burnt_dt(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
-      this%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-      this%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-
+       if (this%lfn_diag%enabled) then
+          this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+          this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+        end if
       ! Fill values mark unavailable atmospheric output; they are not valid FMC inputs.
       ! Atmospheric forcing must replace them before the moisture model advances.
       this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
