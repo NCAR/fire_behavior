@@ -2,10 +2,10 @@
 
 [Documentation index](../README.md)
 
-These items are outside the current generated matrix. PR acceptance uses the
-60 s endpoint; intermediate-time and longer-run agreement are not additional
-gates. Keep the relevant legacy tests and diagnostic artifacts as evidence of
-coverage limits.
+These items are outside the current generated matrix. Integer-step Anderson
+comparisons use the 60 s endpoint. SB40 and fractional configurations have
+their own output schedules. Keep the relevant legacy tests and diagnostic
+artifacts as evidence of coverage limits.
 
 | Item | What remains to be established |
 | --- | --- |
@@ -17,7 +17,7 @@ coverage limits.
 | ESMX_Data feedback | The generated coupled cases use WRF-data forcing. Legacy `testx` still exercises a distinct feedback fixture. |
 | Coupled OpenMP-only | MPI and hybrid NUOPC/ESMX are included in the PR matrix. Coupled runs using an OpenMP-only build remain outside this selection. |
 | Atmospheric hosts | WRF/UFS host integrations, including UFS mass-centred winds and any future staggered interpolation option. |
-| SB40 fuels | Native model support, documented option value, input generation, and physical output checks. A crosswalk table alone is insufficient. |
+| SB40 fuels | Native SB40 with 3D winds and coupled restarts. The current terrain case uses 10 m winds and tests restart only in standalone mode. |
 | Diagnostic output levels | The default inventory has 19 fields; higher-level diagnostics need explicit inventory and behavior checks. |
 | Historical acceptance | No reference is approved or activated by a generated cross-execution pass. Reference approval remains a separate recorded decision. |
 

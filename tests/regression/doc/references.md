@@ -48,15 +48,17 @@ history](validation.md).
 ## GitHub review and activation
 
 CI runs `pr` and `restart` using all four GNU Strict builds: serial, OpenMP,
-MPI and hybrid, with NUOPC/ESMX in the latter two. The `pr` suite's 39 generated
-runs produce 42 cross-execution comparisons. The `restart` suite compares
+MPI and hybrid, with NUOPC/ESMX in the latter two. The `pr` suite's 43 generated
+runs produce 45 cross-execution comparisons. The `restart` suite compares
 continuous and segmented standalone integrations from the same revision and
 does not use a stored baseline. Both suites must pass. Unit checks run in each
 build.
 
 Normal Strict checks default to the [approved GitHub reference](../baselines/github-pr/README.md)
-for all 39 continuous cases. The three rounded-timestep runs also check exact
-timing, forcing records and cross-driver agreement. A missing or unapproved
+and require entries for all 39 Anderson and four SB40 runs. Each SB40 entry
+includes six files at 12 s intervals from 0 through 60 s. The three
+rounded-timestep runs also check exact timing, forcing records and
+cross-driver agreement. A missing or unapproved
 reference for any continuous case fails the check. To generate a future candidate, select
 **Run workflow** for **Fire Behavior CI Test**, choose the source revision, and
 enable `create_reference`.
