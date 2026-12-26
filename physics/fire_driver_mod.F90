@@ -6,7 +6,7 @@
     use namelist_mod, only : namelist_t
     use stderrout_mod, only : Print_message, Stop_simulation
 
-    use fuel_mod, only : FUEL_ANDERSON, FUEL_SCOTT_BURGAN
+    use fuel_mod, only : FUEL_ANDERSON, FUEL_SCOTT_BURGAN, Prescribed_moisture
     use fuel_scott_burgan_mod, only : fuel_scott_burgan_t
     use fuel_anderson_mod, only : fuel_anderson_t
 
@@ -34,11 +34,10 @@
 
       implicit none
 
-      type (state_fire_t) :: grid
+      type (state_fire_t), intent (in out) :: grid
       type (namelist_t), intent(in) :: config_flags
 
-      integer :: ij, i, j
-      real :: loads(6), initial_moisture(6)
+      integer :: ij
 
 
         ! Ignitions lines
@@ -56,24 +55,11 @@
           call Stop_simulation ('The selected fuel_opt does not exist')
       end select
       call grid%fuels%Initialization (config_flags%fuelmc_c)
-      call grid%fuels%Resolve_fuel_indices(grid%ifms,grid%ifme,grid%jfms,grid%jfme,grid%num_tiles, &
-          grid%i_start,grid%i_end,grid%j_start,grid%j_end,grid%nfuel_cat,grid%fuel_index,grid%cart_comm)
-      call grid%Init_fuel_vars ()
-      if (config_flags%fuel_opt == FUEL_SCOTT_BURGAN) then
-        initial_moisture = [config_flags%fuelmc_g,config_flags%fuelmc_g,config_flags%fuelmc_g, &
-            config_flags%fuelmc_g,config_flags%fuelmc_g_live,config_flags%fuelmc_g_woody]
-        !$omp parallel do private(ij,i,j,loads)
-        do ij = 1, grid%num_tiles
-          do j = grid%j_start(ij), grid%j_end(ij)
-            do i = grid%i_start(ij), grid%i_end(ij)
-              loads = grid%fuels%Moisture_loads(grid%fuel_index(i,j), config_flags%fuelmc_g_live)
-              grid%fmc_g(i,j) = 0.0
-              if (sum(loads) > 0.0) grid%fmc_g(i,j) = sum(loads*initial_moisture)/sum(loads)
-            end do
-          end do
-        end do
-        !$omp end parallel do
-      end if
+      ! Resolve only owned cells before any lookup of fuel or moisture data.
+      call grid%fuels%Resolve_fuel_indices (grid%ifms, grid%ifme, grid%jfms, grid%jfme, grid%num_tiles, &
+          grid%i_start, grid%i_end, grid%j_start, grid%j_end, grid%nfuel_cat, grid%fuel_index, grid%cart_comm)
+      call grid%Init_fuel_vars (Prescribed_moisture (config_flags%fuelmc_g, config_flags%fuelmc_g_live, &
+          config_flags%fuelmc_g_woody))
 
         ! FMC model
       select case (config_flags%fmc_opt)

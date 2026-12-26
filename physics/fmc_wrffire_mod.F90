@@ -20,16 +20,17 @@
     use netcdf_mod, only : Add_netcdf_att, Add_netcdf_dim, Add_netcdf_var_mpi, NAME_DIM_X, NAME_DIM_Y
     use ros_mod, only : ros_t
     use fmc_mod, only : fmc_t
-    use fuel_mod, only : fuel_t
+    use fuel_mod, only : fuel_t, Prescribed_moisture, MOISTURE_CLASSES => MAX_MOISTURE_CLASSES
+    use fuel_scott_burgan_mod, only : fuel_scott_burgan_t
 
     implicit none
 
     private
 
     public :: fmc_wrffire_t, NAME_VAR_FMC_GC, NAME_ATT_FMOIST_LASTTIME, NAME_ATT_FMOIST_NEXTTIME
-    public :: NAME_ATT_FMC_INITIALIZED, NAME_ATT_FMC_INITTIME
+    public :: NAME_ATT_FMC_INITIALIZED, NAME_ATT_FMC_INITTIME, NAME_DIM_MOISTURE_CLASS
 
-    integer, parameter :: MOISTURE_CLASSES = 6, NUM_FMEP = 2
+    integer, parameter :: NUM_FMEP = 2
     real, parameter :: FMEP_DECAY_TLAG = 999999 ! time constant of assimilated adjustments of equilibria decay
     character (len = *), parameter :: NAME_DIM_MOISTURE_CLASS = 'moisture_class'
     character (len = *), parameter :: NAME_VAR_FMC_GC = 'fmc_gc'
@@ -61,8 +62,9 @@
       procedure, public :: Init => Init_fmc_wrffire
     end type fmc_wrffire_t
 
-!    character (len = 80), dimension (MOISTURE_CLASSES) :: moisture_class_name
-!    data moisture_class_name /'1-h', '10-h', '100-h', '1000-h', 'Live'/
+    ! Time-lag and initialization tables follow the checkpoint class order.
+    ! The fifth slot is the Anderson live class or SB40 live herbaceous class.
+    ! Only SB40 uses the sixth slot for live woody fuel.
                                                           ! time lag [h] approaching equilibrium moisture
     real, dimension(MOISTURE_CLASSES), parameter :: drying_lag = [ 1.0, 10.0, 100.0, 1000.0, 1e9, 1e9 ], &
                                                       ! time lag [h] for approaching saturation in rain
@@ -135,7 +137,7 @@
       class (fuel_t), intent (in) :: fuels
       integer, intent (in) :: ifms, ifme, jfms, jfme, itimestep
       real, intent (in) :: fuelmc_g, fuelmc_g_live, dt
-      real, optional, intent(in) :: fuelmc_g_woody
+      real, intent (in) :: fuelmc_g_woody
 
       real, dimension (:), allocatable :: fgi_t
       real, dimension (:, :), allocatable :: fgi_c
@@ -162,16 +164,10 @@
       this%dt_moisture = 0.0
 
       do i = 1, mfuelcats
-        fgi_c(i,:) = fuels%Moisture_loads(i, 1.20)
+        fgi_c(i,:) = fuels%Moisture_loads (i, 1.20)
       end do
 
-      this%fmc_gc_initial_value(1) = fuelmc_g
-      this%fmc_gc_initial_value(2) = fuelmc_g
-      this%fmc_gc_initial_value(3) = fuelmc_g
-      this%fmc_gc_initial_value(4) = fuelmc_g
-      this%fmc_gc_initial_value(5) = fuelmc_g_live
-      this%fmc_gc_initial_value(6) = 0.90
-      if (present(fuelmc_g_woody)) this%fmc_gc_initial_value(6) = fuelmc_g_woody
+      this%fmc_gc_initial_value = Prescribed_moisture (fuelmc_g, fuelmc_g_live, fuelmc_g_woody)
 
       ! Fixed weights must form a nonnegative, normalized mean for each loaded
       ! fuel category. Validate once here; subsequent updates check class state.
@@ -232,7 +228,7 @@
       class (ros_t), intent (in out) :: ros_param
       class (fuel_t), intent (in) :: fuels
       integer, intent (in) :: fmoist_freq, itimestep, ifms, ifme, jfms, jfme, num_tiles
-      integer, dimension(num_tiles) :: i_start, i_end, j_start, j_end
+      integer, dimension(num_tiles), intent (in) :: i_start, i_end, j_start, j_end
       real, intent (in) ::  fmoist_dt, dt, fuelmc_g
       integer, dimension (ifms:ifme, jfms:jfme), intent (in) :: fuel_index
       real, dimension (ifms:ifme, jfms:jfme), intent (in out) :: fire_rain, fire_t2, fire_q2, fire_psfc, fire_rain_old, fire_t2_old, &
@@ -345,24 +341,24 @@
       class (fmc_wrffire_t), intent (in) :: this
       integer, intent (in) :: ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte
       integer, dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_index
-      real, dimension(ifms:ifme, jfms:jfme), intent (out) :: fmc_g
+      real, dimension(ifms:ifme, jfms:jfme), intent (in out) :: fmc_g
+      class (fuel_t), intent (in) :: fuels
 
-      class(fuel_t), optional, intent(in) :: fuels
-      real :: loads(6)
       integer :: i, j, k, n
 
-
-      if (this%n_moisture_classes == 6 .and. present(fuels)) then
-        do j = jfts, jfte
-          do i = ifts, ifte
-            loads = fuels%Moisture_loads(fuel_index(i,j), this%fmc_gc(i,5,j))
-            fmc_g(i,j) = 0.0
-            if (sum(loads) > 0.0) fmc_g(i,j) = sum(loads*this%fmc_gc(i,:,j))/sum(loads)
+      ! The SB40 load partition depends on the local live herbaceous water
+      ! content. Reuse the prescribed mean calculation with the current state.
+      select type (fuels)
+        type is (fuel_scott_burgan_t)
+          do j = jfts, jfte
+            do i = ifts, ifte
+              fmc_g(i, j) = fuels%Calc_mean_moisture (fuel_index(i, j), this%fmc_gc(i, :, j))
+            end do
           end do
-        end do
-        return
-      end if
+          return
+      end select
 
+      ! Anderson uses fixed category weights. Keep its class summation order.
       do j = jfts, jfte
         do i = ifts, ifte
           fmc_g(i, j) = 0.0
@@ -391,7 +387,7 @@
       real, intent (in) :: fuelmc_g
       real, dimension (ifms:ifme, jfms:jfme), intent (in) :: t2, q2, psfc, rain
       real, dimension (ifms:ifme, jfms:jfme), intent (in out) :: t2_old, q2_old, psfc_old, rain_old
-      real, intent (out), dimension (ifms:ifme, jfms:jfme) :: rh_fire 
+      real, intent (in out), dimension (ifms:ifme, jfms:jfme) :: rh_fire
 
       integer :: i, j, k
       real :: rain_int, T, P, Q, QRS, ES, RH, tend, EMC_d, EMC_w, EMC, R, rain_diff, fmc, rlag, equi, &

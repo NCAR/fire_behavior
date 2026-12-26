@@ -7,13 +7,14 @@
     use, intrinsic :: iso_fortran_env, only : INT32, REAL32
     use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
     use fmc_wrffire_mod, only : fmc_wrffire_t, NAME_VAR_FMC_GC, NAME_ATT_FMOIST_LASTTIME, NAME_ATT_FMOIST_NEXTTIME, &
-        NAME_ATT_FMC_INITIALIZED, NAME_ATT_FMC_INITTIME
+        NAME_ATT_FMC_INITIALIZED, NAME_ATT_FMC_INITTIME, NAME_DIM_MOISTURE_CLASS
     use mpi_mod, only : Do_halo_exchange_with_corners
+    use netcdf_mod, only : Get_netcdf_dim
     use netcdf_mod, only : Add_netcdf_att, Get_netcdf_att, Get_netcdf_var_mpi, Is_netcdf_file_present, Is_netcdf_var_present
 
     implicit none
 
-    integer, parameter :: RESTART_IO_ROOT = 0
+    integer, parameter :: RESTART_IO_ROOT = 0, SB40_FORMULATION = 1
     ! Legacy moisture timestamps retain their existing REAL32 consistency check.
     real, parameter :: RESTART_INTERVAL_TOL = 1.0e-6
 
@@ -326,7 +327,7 @@
       integer (kind = INT32) :: att_int, restart_year, restart_month, restart_day, restart_hour, restart_minute, restart_second, &
           start_year, start_month, start_day, start_hour, start_minute, start_second
       integer (kind = INT32) :: perimeter_ignited
-      integer :: ij, expected_sr_x, expected_sr_y, ierr, rank
+      integer :: ij, expected_sr_x, expected_sr_y, ierr, rank, stored_classes
       logical, parameter :: DEBUG_LOCAL = .false.
 
 
@@ -391,8 +392,14 @@
           ! Earlier dead-only SB40 files cannot reconstruct that state safely.
           if (.not. Has_restart_attribute (file_restart, 'sb40_formulation')) &
               call Stop_simulation ('SB40 restart lacks component formulation metadata')
-          call Validate_restart_integer (file_restart, 'sb40_formulation', 1)
-          if (.not. config_flags%fmoist_run) then
+          call Validate_restart_integer (file_restart, 'sb40_formulation', SB40_FORMULATION)
+          if (config_flags%fmoist_run) then
+            ! Reject a truncated or extended moisture axis before the MPI read.
+            ! The last two classes must represent herbaceous and woody moisture.
+            call Get_netcdf_dim (file_restart, NAME_DIM_MOISTURE_CLASS, stored_classes)
+            if (stored_classes /= this%fuels%n_moisture_classes) &
+                call Stop_simulation ('SB40 restart requires six moisture classes')
+          else
             call Validate_restart_real (file_restart, 'fuelmc_g', config_flags%fuelmc_g)
             call Validate_restart_real (file_restart, 'fuelmc_g_live', config_flags%fuelmc_g_live)
             call Validate_restart_real (file_restart, 'fuelmc_g_woody', config_flags%fuelmc_g_woody)
@@ -512,7 +519,14 @@
       call Read_restart_field (file_restart, 'zsf', this%zsf)
       call Read_restart_field (file_restart, 'dzdxf', this%dzdxf)
       call Read_restart_field (file_restart, 'dzdyf', this%dzdyf)
-      call Read_restart_field (file_restart, 'nfuel_cat', this%nfuel_cat)
+      ! Standalone restart initialization already resolved the checkpoint map.
+      ! Host initialization can instead supply a separate map. In that case the
+      ! restored codes must replace it before checking moisture or rebuilding ROS.
+      if (this%init_mode /= INIT_MODE_RESTART) then
+        call Read_restart_field (file_restart, 'nfuel_cat', this%nfuel_cat)
+        call this%fuels%Resolve_fuel_indices (this%ifms, this%ifme, this%jfms, this%jfme, this%num_tiles, &
+            this%i_start, this%i_end, this%j_start, this%j_end, this%nfuel_cat, this%fuel_index, this%cart_comm)
+      end if
       call Read_restart_field (file_restart, 'uf', this%uf)
       call Read_restart_field (file_restart, 'vf', this%vf)
       call Read_restart_field (file_restart, 'fz0', this%fz0)
@@ -529,10 +543,6 @@
           call Read_restart_field (file_restart, 'fire_rain_old', this%fire_rain_old)
         end if
       end if
-      ! Rebuild internal rows from restored external codes before moisture
-      ! validation and ROS reconstruction; fuel_index is never serialized.
-      call this%fuels%Resolve_fuel_indices(this%ifms,this%ifme,this%jfms,this%jfme,this%num_tiles, &
-          this%i_start,this%i_end,this%j_start,this%j_end,this%nfuel_cat,this%fuel_index,this%cart_comm)
       if (config_flags%fmoist_run) call Read_restart_fmc (file_restart)
 
       call Exchange_restart_halos ()
@@ -545,14 +555,16 @@
           call this%fmc_param%Check_fmc (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), this%i_end(ij), &
               this%j_start(ij), this%j_end(ij), this%fuel_index, this%fuels%no_fuel_cat, this%fmc_g, 'Restart')
           if (config_flags%fmoist_run) then
-            select type(fmc => this%fmc_param)
-            type is(fmc_wrffire_t)
-              call this%ros_param%Set_params(this%ifms,this%ifme,this%jfms,this%jfme,this%i_start(ij),this%i_end(ij), &
-                  this%j_start(ij),this%j_end(ij),this%fuels,this%fuel_index,this%fmc_g,fmc%fmc_gc)
+            select type (fmc => this%fmc_param)
+              type is (fmc_wrffire_t)
+                call this%ros_param%Set_params (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), &
+                    this%i_end(ij), this%j_start(ij), this%j_end(ij), this%fuels, this%fuel_index, this%fmc_g, fmc%fmc_gc)
+              class default
+                call Stop_simulation ('Restart ROS reconstruction requires a supported moisture component')
             end select
           else
-            call this%ros_param%Set_params(this%ifms,this%ifme,this%jfms,this%jfme,this%i_start(ij),this%i_end(ij), &
-                this%j_start(ij),this%j_end(ij),this%fuels,this%fuel_index,this%fmc_g)
+            call this%ros_param%Set_params (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), &
+                this%i_end(ij), this%j_start(ij), this%j_end(ij), this%fuels, this%fuel_index, this%fmc_g)
           end if
         end do
       end if
@@ -831,6 +843,7 @@
 
 
       call Get_netcdf_att (file_name, 'global', att_name, att_value)
+      if (.not. ieee_is_finite (att_value)) call Stop_simulation ('Nonfinite restart metadata: '//trim (att_name))
       tolerance = max (1.0e-6_REAL32, abs (real (expected_value, kind = REAL32)) * 1.0e-6_REAL32)
       if (abs (att_value - real (expected_value, kind = REAL32)) > tolerance) then
         msg = 'Restart metadata mismatch: '//trim (att_name)
@@ -916,7 +929,7 @@
         call Add_netcdf_att (file_restart, 'global', 'ideal_opt', int (config_flags%ideal_opt, kind = INT32))
         call Add_netcdf_att (file_restart, 'global', 'fuel_opt', int (config_flags%fuel_opt, kind = INT32))
         if (config_flags%fuel_opt == FUEL_SCOTT_BURGAN) then
-          call Add_netcdf_att (file_restart, 'global', 'sb40_formulation', 1_INT32)
+          call Add_netcdf_att (file_restart, 'global', 'sb40_formulation', int (SB40_FORMULATION, INT32))
           call Add_netcdf_att (file_restart, 'global', 'fuelmc_g', real (config_flags%fuelmc_g, kind = REAL32))
           call Add_netcdf_att (file_restart, 'global', 'fuelmc_g_live', real (config_flags%fuelmc_g_live, kind = REAL32))
           call Add_netcdf_att (file_restart, 'global', 'fuelmc_g_woody', real (config_flags%fuelmc_g_woody, kind = REAL32))

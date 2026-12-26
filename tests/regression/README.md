@@ -110,11 +110,15 @@ The fractional cases also check exact output times and forcing records.
 
 | Build | Fortran unit checks | Python harness invocation | Model runs | Total CTests |
 | --- | ---: | ---: | ---: | ---: |
-| Serial | 89 | 1 | 5 | 95 |
-| OpenMP | 89 | 1 | 8 | 98 |
-| MPI | 90 | 1 | 18 | 109 |
-| Hybrid | 90 | 1 | 8 | 99 |
-| **Total** | **358** | **4** | **39** | **401** |
+| Serial | 95 | 1 | 5 | 101 |
+| OpenMP | 95 | 1 | 8 | 104 |
+| MPI | 98 | 1 | 18 | 117 |
+| Hybrid | 98 | 1 | 8 | 107 |
+| **Total** | **386** | **4** | **39** | **429** |
+
+The 39 historical integrations use Anderson fuels. Native SB40 unit checks
+exercise category mapping, curing, component moisture, spread, heat release,
+and collective rejection of invalid maps.
 
 Fortran checks cover timing, namelists, moisture initialization and validity,
 extinction, perimeter activation, tiling, interpolation, and numerical precision.

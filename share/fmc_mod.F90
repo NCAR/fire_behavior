@@ -24,6 +24,7 @@
     abstract interface
       subroutine Add_restart_vars (this, file_restart, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, rank)
         import :: fmc_t
+        implicit none
         class (fmc_t), intent (in) :: this
         character (len = *), intent (in) :: file_restart
         integer, intent (in) :: cfbm_comm
@@ -38,10 +39,11 @@
 
       subroutine Init (this, fuels, fuelmc_g, fuelmc_g_live, ifms, ifme, jfms, jfme, itimestep, dt, fuelmc_g_woody)
         import :: fmc_t, fuel_t
+        implicit none
         class (fmc_t), intent (in out) :: this
         class (fuel_t), intent (in) :: fuels
         real, intent (in) :: fuelmc_g, fuelmc_g_live, dt
-        real, optional, intent(in) :: fuelmc_g_woody
+        real, intent (in) :: fuelmc_g_woody
         integer, intent (in) :: ifms, ifme, jfms, jfme, itimestep
       end subroutine Init
 
@@ -49,11 +51,12 @@
             j_start, j_end, num_tiles, fire_rain, fire_t2, fire_q2, fire_psfc, fire_rain_old, fire_t2_old, fire_q2_old, &
             fire_psfc_old, fire_rh_fire, fuelmc_g, fmc_g, fuel_index, fuels, ros_param)
         import :: fmc_t, fuel_t, ros_t
+        implicit none
         class (fmc_t), intent (in out) :: this
         class (fuel_t), intent (in) :: fuels
         class (ros_t), intent (in out) :: ros_param
         integer, intent (in) :: fmoist_freq, itimestep, ifms, ifme, jfms, jfme, num_tiles
-        integer, dimension(num_tiles) :: i_start, i_end, j_start, j_end
+        integer, dimension(num_tiles), intent (in) :: i_start, i_end, j_start, j_end
         real, intent (in) ::  fmoist_dt, dt, fuelmc_g
         integer, dimension (ifms:ifme, jfms:jfme), intent (in) :: fuel_index
         real, dimension (ifms:ifme, jfms:jfme), intent (in out) :: fire_rain, fire_t2, fire_q2, fire_psfc, fire_rain_old, &

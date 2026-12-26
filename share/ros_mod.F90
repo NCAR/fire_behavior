@@ -21,6 +21,7 @@
     abstract interface
       subroutine Init (this, ifms, ifme, jfms, jfme, fuelmc_g_live, fuelmc_g_woody, fuelmc_g)
         import :: ros_t
+        implicit none
         class (ros_t), intent (in out) :: this
         integer, intent (in) :: ifms, ifme, jfms, jfme
         real, intent(in) :: fuelmc_g_live, fuelmc_g_woody, fuelmc_g
@@ -28,16 +29,18 @@
 
       subroutine Set_params (this, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, fuels, fuel_index, fmc_g, fmc_gc)
         import :: ros_t, fuel_t
+        implicit none
         class (ros_t), intent (in out) :: this
         integer, intent (in) :: ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte
         class (fuel_t), intent (in) :: fuels
         real, dimension(ifms:ifme, jfms:jfme), intent (in) :: fmc_g
-      integer, dimension(ifms:ifme,jfms:jfme), intent(in) :: fuel_index
-      real, optional, intent(in) :: fmc_gc(ifms:,:,jfms:)
+        integer, dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_index
+        real, intent (in), optional :: fmc_gc(ifms:, :, jfms:)
       end subroutine Set_params
 
       pure function Calc_ros (this, ifms, ifme, jfms, jfme, i, j, nvx, nvy, uf, vf, dzdxf, dzdyf) result (return_value)
         import :: ros_t, fuel_t
+        implicit none
         class (ros_t), intent (in) :: this
         real, intent (in) :: nvx, nvy, uf, vf, dzdxf, dzdyf
         integer, intent (in) :: ifms, ifme, jfms, jfme, i, j

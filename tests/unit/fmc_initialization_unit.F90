@@ -38,7 +38,7 @@ program fmc_initialization_unit
 #endif
   call get_command_argument (1, scenario)
   call fuels%Initialization (0.8)
-  call moisture%Init (fuels, 0.08, 0.30, 0, 5, 0, 3, 0, 4.0)
+  call moisture%Init (fuels, 0.08, 0.30, 0, 5, 0, 3, 0, 4.0, fuelmc_g_woody=0.90)
   ! Use the same prescribed seeds as the FMC setup; subsequent ROS updates use
   ! the evolving Anderson moisture array exercised below.
   call ros%Init (0, 5, 0, 3, fuelmc_g_live=0.30, fuelmc_g_woody=0.90, fuelmc_g=0.08)

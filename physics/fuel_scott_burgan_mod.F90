@@ -5,8 +5,7 @@
     ! Component tables follow Table 7; empirical consumption weights retain
     ! the WRF-Fire convention. No-fuel identity is preserved in external metadata.
 
-    use fuel_mod, only : fuel_t, UNKNOWN_FUEL_CAT
-
+    use fuel_mod, only : fuel_t, UNKNOWN_FUEL_CAT, MAX_MOISTURE_CLASSES
     use constants_mod, only : CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ
 
     implicit none
@@ -29,7 +28,10 @@
     contains
       procedure :: Calc_effective_dead_load => Scott_burgan_dead_load
       procedure :: Moisture_loads => Scott_burgan_moisture_loads
+      procedure :: Calc_prescribed_moisture => Calc_mean_moisture
+      procedure :: Calc_mean_moisture
       procedure :: Component_loads
+      procedure :: Component_savr
       procedure, public :: Initialization => Init_scott_burgan_fuel_model
       procedure, public :: Resolve_fuel_index => Resolve_fuel_index_scott_burgan
     end type fuel_scott_burgan_t
@@ -48,7 +50,7 @@
 
 
       this%n_fuel_cat = N_FUEL_CAT_SCOTT_BURGAN
-      this%n_moisture_classes = 6
+      this%n_moisture_classes = MAX_MOISTURE_CLASSES
       this%no_fuel_cat = NO_FUEL_CAT_SCOTT_BURGAN
 
       ! SB4 is length 40 by construction, independent of any namelist category
@@ -116,8 +118,6 @@
           3.60, 2.20, 2.80, 4.20, 4.40, 1.20, 8.10, 1.10, 4.15, &
           11.00, 4.00, 3.00, 5.25, &
           0.0 ]
-      ! fgi_1000h oven-dry load [US short ton acre-1].
-      this%fgi_1000h = [ (0.0, i = 1, N_FUEL_CAT_SCOTT_BURGAN + 1) ]
       ! Herbaceous oven-dry load [short ton acre-1].
       this%fgi_lh = [ &
           0.3, 1.0, 1.5, 1.9, 2.5, 3.4, 5.4, 7.3, &
@@ -169,10 +169,10 @@
       allocate(this%fgi(N_FUEL_CAT_SCOTT_BURGAN + 1), this%savr(N_FUEL_CAT_SCOTT_BURGAN + 1))
       this%savr = 1.0
       do i = 1, N_FUEL_CAT_SCOTT_BURGAN + 1
-        w = this%Component_loads(i, 1.20)
+        w = this%Component_loads (i, 1.20)
         ! Total consumable oven-dry inventory [kg m-2], invariant under curing.
         this%fgi(i) = real(sum(w) * CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ)
-        sigma = [this%savr_1h(i),109.0,30.0,this%savr_lh(i),this%savr_lh(i),this%savr_live_woody(i)]
+        sigma = this%Component_savr (i)
         if (sum(w) > 0.0) this%savr(i) = sum(w*sigma*sigma)/sum(w*sigma)
       end do
 
@@ -219,8 +219,8 @@
       this%fuel_name(39) = 'SB3 (203) High load activity fuel or moderate load blowdown (S)'
       this%fuel_name(40) = 'SB4 (204) High load blowdown (S)'
       this%fuel_name(N_FUEL_CAT_SCOTT_BURGAN + 1) = 'Nonburnable'
-      call this%Check_fuels()
-      call this%Calc_wind_adjustment_factor()
+      call this%Check_fuels ()
+      call this%Calc_wind_adjustment_factor ()
 
     end subroutine Init_scott_burgan_fuel_model
 
@@ -262,38 +262,103 @@
 
     end function Resolve_fuel_index_scott_burgan
 
-    pure real function Cured_fraction(mc_live) result(fraction)
-      real, intent(in) :: mc_live
-      ! Scott and Burgan: fully cured at 30%, no curing at 120% live moisture.
-      fraction = max(0.0, min(1.0, (1.20 - mc_live)/0.90))
-    end function
+    !---------------
+    ! Curing transfers dry matter between life states without changing inventory.
+    pure function Cured_fraction (mc_live) result (return_value)
 
-    pure function Component_loads(this, k, mc_live) result(loads)
-      class(fuel_scott_burgan_t), intent(in) :: this
-      integer, intent(in) :: k
-      real, intent(in) :: mc_live
-      real :: loads(6), cured
-      cured = Cured_fraction(mc_live) * this%fgi_lh(k)
-      ! Dead 1h, 10h, 100h, cured herb; remaining live herb and live woody.
-      loads = [this%fgi_1h(k),this%fgi_10h(k),this%fgi_100h(k),cured,this%fgi_lh(k)-cured,this%fgi_live_woody(k)]
-    end function
+      implicit none
 
-    pure function Scott_burgan_moisture_loads(this, k, mc_live) result(loads)
-      class(fuel_scott_burgan_t), intent(in) :: this
-      integer, intent(in) :: k
-      real, intent(in) :: mc_live
-      real :: loads(this%n_moisture_classes), w(6)
-      w = this%Component_loads(k, mc_live)
-      ! FMC keeps its 1000h slot; cured herb uses 1h moisture, woody uses slot 6.
-      loads = [w(1)+w(4),w(2),w(3),0.0,w(5),w(6)]
-    end function
+      real, intent (in) :: mc_live
 
-    pure real function Scott_burgan_dead_load(this, k, mc_live) result(load)
-      class(fuel_scott_burgan_t), intent(in) :: this
-      integer, intent(in) :: k
-      real, intent(in) :: mc_live
-      real :: w(6)
-      w = this%Component_loads(k, mc_live)
-      load = real(sum(w(1:4)) * CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ)
-    end function
+      real :: return_value
+
+      ! Scott and Burgan prescribe complete curing at 30% and none at 120%.
+      return_value = max(0.0, min(1.0, (1.20 - mc_live)/0.90))
+
+    end function Cured_fraction
+
+    pure function Component_savr (this, k) result (return_value)
+
+      implicit none
+
+      class (fuel_scott_burgan_t), intent (in) :: this
+      integer, intent (in) :: k
+
+      real :: return_value(6)
+
+      ! Particle surface-area-to-volume ratios [ft-1] follow reaction order.
+      ! Curing changes the water content of herbaceous fuel, not its geometry.
+      return_value = [this%savr_1h(k), 109.0, 30.0, this%savr_lh(k), this%savr_lh(k), this%savr_live_woody(k)]
+
+    end function Component_savr
+
+    pure function Component_loads (this, k, mc_live) result (return_value)
+
+      implicit none
+
+      class (fuel_scott_burgan_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: mc_live
+
+      real :: return_value(6), cured
+
+      ! Reaction components [US short ton acre-1] retain a distinct cured
+      ! herbaceous entry with its own surface-area-to-volume ratio.
+      cured = Cured_fraction (mc_live) * this%fgi_lh(k)
+      return_value = [this%fgi_1h(k), this%fgi_10h(k), this%fgi_100h(k), cured, this%fgi_lh(k) - cured, this%fgi_live_woody(k)]
+
+    end function Component_loads
+
+    pure function Scott_burgan_moisture_loads (this, k, mc_live) result (return_value)
+
+      implicit none
+
+      class (fuel_scott_burgan_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: mc_live
+
+      real :: return_value(this%n_moisture_classes), w(6)
+
+      ! Cured herb uses 1 h water content. The checkpoint retains the 1000 h
+      ! moisture in slot 4 even though SB40 assigns that class no dry mass.
+      w = this%Component_loads (k, mc_live)
+      return_value = [w(1) + w(4), w(2), w(3), 0.0, w(5), w(6)]
+
+    end function Scott_burgan_moisture_loads
+
+    pure function Calc_mean_moisture (this, k, moisture) result (return_value)
+
+      implicit none
+
+      class (fuel_scott_burgan_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: moisture(:)
+
+      real :: return_value, loads(6), total
+
+      ! Use the same dry-mass mean [kg kg-1] for prescribed and evolving
+      ! latent heat. Repartition at the current herbaceous moisture each time.
+      loads = this%Moisture_loads (k, moisture(5))
+      total = sum(loads)
+      return_value = 0.0
+      if (total > 0.0) return_value = sum(loads * moisture)/total
+
+    end function Calc_mean_moisture
+
+    pure function Scott_burgan_dead_load (this, k, mc_live) result (return_value)
+
+      implicit none
+
+      class (fuel_scott_burgan_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: mc_live
+
+      real :: return_value, w(6)
+
+      ! Effective dead mass [kg m-2] includes cured herbaceous material.
+      w = this%Component_loads (k, mc_live)
+      return_value = real(sum(w(1:4)) * CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ)
+
+    end function Scott_burgan_dead_load
+
   end module fuel_scott_burgan_mod

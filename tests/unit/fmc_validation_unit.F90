@@ -64,7 +64,7 @@ program fmc_validation_unit
     fuels%fgi_1000h(1) = 0.0
     fuels%fgi_live(1) = 0.0
   end if
-  call moisture%Init (fuels, 0.08, 0.30, 0, 5, 0, 3, 0, 4.0)
+  call moisture%Init (fuels, 0.08, 0.30, 0, 5, 0, 3, 0, 4.0, fuelmc_g_woody=0.90)
   if (index (scenario, 'load_') == 1) error stop 'invalid averaging fuel load was accepted'
   ! Prescribed seeds match the FMC setup; invalid or restored class state is
   ! tested independently of these required ROS initialization inputs.

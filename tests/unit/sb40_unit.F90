@@ -5,6 +5,10 @@ program sb40_unit
   ! failures identify lost fuel mass, live components or unsafe category mapping.
   use, intrinsic :: ieee_arithmetic, only : ieee_value, ieee_quiet_nan, ieee_is_finite
   use, intrinsic :: iso_fortran_env, only : REAL64
+#ifdef DM_PARALLEL
+  use mpi, only : MPI_Init_thread, MPI_THREAD_FUNNELED, MPI_COMM_WORLD, MPI_Comm_rank, MPI_Finalize
+#endif
+
   use fuel_scott_burgan_mod, only : fuel_scott_burgan_t, Cured_fraction
   use fuel_anderson_mod, only : fuel_anderson_t
   use constants_mod, only : CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ
@@ -13,9 +17,6 @@ program sb40_unit
   use fmc_wrffire_mod, only : fmc_wrffire_t
   use fire_physics_mod, only : Calc_fire_fluxes
   use state_mod, only : state_fire_t
-#ifdef DM_PARALLEL
-  use mpi
-#endif
   implicit none
   type(fuel_scott_burgan_t) :: fuels
   type(fuel_anderson_t) :: anderson
@@ -30,14 +31,14 @@ program sb40_unit
   comm = 0
   rank = 0
 #ifdef DM_PARALLEL
-  call MPI_Init_thread(MPI_THREAD_FUNNELED,provided,ierr)
+  call MPI_Init_thread (MPI_THREAD_FUNNELED,provided,ierr)
   if (provided < MPI_THREAD_FUNNELED) error stop 'MPI thread support is insufficient'
   comm = MPI_COMM_WORLD
-  call MPI_Comm_rank(comm,rank,ierr)
+  call MPI_Comm_rank (comm,rank,ierr)
 #endif
-  call get_command_argument(1,scenario)
-  call fuels%Initialization(1.0)
-  call anderson%Initialization(1.0)
+  call get_command_argument (1,scenario)
+  call fuels%Initialization (1.0)
+  call anderson%Initialization (1.0)
   codes = [(i,i=101,109),(i,i=121,124),(i,i=141,149),(i,i=161,165), &
       (i,i=181,189),(i,i=201,204),14,91,92,93,98,99]
   external = -9999.0
@@ -60,7 +61,7 @@ program sb40_unit
     end select
   end if
   original = external
-  call fuels%Resolve_fuel_indices(0,47,0,3,4,i_start,i_end,j_start,j_end,external,indices,comm)
+  call fuels%Resolve_fuel_indices (0,47,0,3,4,i_start,i_end,j_start,j_end,external,indices,comm)
   if (trim(scenario) /= 'valid' .and. trim(scenario) /= 'reference') error stop 'invalid map was accepted'
   if (any(external /= original)) error stop 'external categories were overwritten'
   do i = 1, 40
@@ -73,44 +74,43 @@ program sb40_unit
   ! >120% herbaceous cases avoid Behave's rounded intermediate curing formula.
   ! GS1 and SH5 retain woody reaction; TL8 and SB4 exercise coarse dead fuel.
   mc = [0.06,0.07,0.08,0.08,0.30,0.90]
-  call Reference(101,mc,0.992298189023,394.682359940,0.0)
-  call Reference(106,mc,6.63981331787,5907.95663767,0.0)
-  call Reference(121,mc,0.909441715777,721.280259219,662.860065340)
-  call Reference(145,mc,2.38868360093,2767.19086113,2374.93331633)
-  call Reference(188,mc,0.829132340548,3251.24921467,0.0)
-  call Reference(204,mc,4.08154343226,7148.17046654,0.0)
+  call Reference (101,mc,0.992298189023,394.682359940,0.0)
+  call Reference (106,mc,6.63981331787,5907.95663767,0.0)
+  call Reference (121,mc,0.909441715777,721.280259219,662.860065340)
+  call Reference (145,mc,2.38868360093,2767.19086113,2374.93331633)
+  call Reference (188,mc,0.829132340548,3251.24921467,0.0)
+  call Reference (204,mc,4.08154343226,7148.17046654,0.0)
   mc(5) = 1.21
-  call Reference(106,mc,0.0385475773946,168.798761076,0.0)
-  call Reference(163,mc,1.00808106206,1407.73448365,1818.99820013)
+  call Reference (106,mc,0.0385475773946,168.798761076,0.0)
+  call Reference (163,mc,1.00808106206,1407.73448365,1818.99820013)
   if (any(indices(41:46,1:2) /= 41)) error stop 'NB codes did not share row 41'
   if (any(indices(:,0) /= 0)) error stop 'unavailable halos silently marked burnable or nonburnable'
   if (size(fuels%waf) /= 41 .or. size(anderson%waf) /= 14) error stop 'missing no-fuel WAF row'
-  if (fuels%Resolve_fuel_index(15) /= 0 .or. fuels%Resolve_fuel_index(54) /= 0) error stop 'legacy rows accepted'
+  if (fuels%Resolve_fuel_index (15) /= 0 .or. fuels%Resolve_fuel_index (54) /= 0) error stop 'legacy rows accepted'
   do i = 94, 97
-    if (fuels%Resolve_fuel_index(i) /= 0) error stop 'undocumented NB code accepted'
+    if (fuels%Resolve_fuel_index (i) /= 0) error stop 'undocumented NB code accepted'
   end do
-  if (anderson%Resolve_fuel_index(204) /= 13) error stop 'Anderson crosswalk lost'
-  if (anderson%Resolve_fuel_index(98) /= 14) error stop 'Anderson NB mapping lost'
-  if (allocated(fuels%fgi_live)) error stop 'duplicate SB40 live table allocated'
+  if (anderson%Resolve_fuel_index (204) /= 13) error stop 'Anderson crosswalk lost'
+  if (anderson%Resolve_fuel_index (98) /= 14) error stop 'Anderson NB mapping lost'
 
   ! GR1 and GS1 distinguish herbaceous from woody data. Conversion uses exact
   ! short-ton/acre definitions rather than independently rounded metric tables.
-  call Check(real(CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ),0.224170231238891,'load conversion')
-  call Check(fuels%fgi_lh(10),0.50,'GS1 herb load')
-  call Check(fuels%fgi_live_woody(10),0.65,'GS1 woody load')
-  call Check(fuels%fuelheat(6),9000.0,'GR6 heat content')
-  call Check(Cured_fraction(0.30),1.0,'full curing')
-  call Check(Cured_fraction(0.75),0.5,'half curing')
-  call Check(Cured_fraction(1.20),0.0,'uncured')
+  call Check (real(CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ),0.224170231238891,'load conversion')
+  call Check (fuels%fgi_lh(10),0.50,'GS1 herb load')
+  call Check (fuels%fgi_live_woody(10),0.65,'GS1 woody load')
+  call Check (fuels%fuelheat(6),9000.0,'GR6 heat content')
+  call Check (Cured_fraction (0.30),1.0,'full curing')
+  call Check (Cured_fraction (0.75),0.5,'half curing')
+  call Check (Cured_fraction (1.20),0.0,'uncured')
   do k = 1, 40
     do n = 0, 2
       mc = [0.06,0.07,0.08,0.08,0.30+0.45*n,0.90]
-      loads = fuels%Component_loads(k,mc(5))
+      loads = fuels%Component_loads (k,mc(5))
       total = real(sum(loads)*CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ)
-      call Check(total,fuels%fgi(k),'curing preserves consumable dry inventory')
-      call Check(fuels%Calc_effective_dead_load(k,mc(5)), &
+      call Check (total,fuels%fgi(k),'curing preserves consumable dry inventory')
+      call Check (fuels%Calc_effective_dead_load (k,mc(5)), &
           real(sum(loads(1:4))*CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ),'dead-load partition')
-      call Calc_sb40_parameters(fuels,k,mc,beta,b,wind,r0,iboros,dead,live,mx)
+      call Calc_sb40_parameters (fuels,k,mc,beta,b,wind,r0,iboros,dead,live,mx)
       if (.not. all(ieee_is_finite([beta,b,wind,r0,iboros,dead,live,mx]))) error stop 'nonfinite component ROS'
       if (min(r0,iboros,dead,live) < 0.0) error stop 'negative reaction or ROS'
       if (scenario == 'reference') write(*,'(i4,1x,f5.2,4(1x,es20.12))') codes(k),mc(5),r0,dead,live,mx
@@ -119,59 +119,106 @@ program sb40_unit
   ! A shrub model with no herbaceous load isolates woody moisture sensitivity;
   ! the grass case isolates the retained live-herbaceous reaction during partial curing.
   mc = [0.03,0.04,0.05,0.05,1.20,0.60]
-  call Calc_sb40_parameters(fuels,18,mc,beta,b,wind,r0,iboros,dead,live,mx)
+  call Calc_sb40_parameters (fuels,18,mc,beta,b,wind,r0,iboros,dead,live,mx)
   if (live <= 0.0) error stop 'woody reaction omitted'
   baseline = r0
   mc(6) = 3.0
-  call Calc_sb40_parameters(fuels,18,mc,beta,b,wind,r0,iboros,dead,live,mx)
+  call Calc_sb40_parameters (fuels,18,mc,beta,b,wind,r0,iboros,dead,live,mx)
   if (r0 >= baseline) error stop 'woody moisture does not damp spread'
   mc = [0.01,0.01,0.01,0.01,0.75,0.90]
-  call Calc_sb40_parameters(fuels,1,mc,beta,b,wind,r0,iboros,dead,live,mx)
+  call Calc_sb40_parameters (fuels,1,mc,beta,b,wind,r0,iboros,dead,live,mx)
   if (live <= 0.0) error stop 'remaining herbaceous reaction omitted'
   ! Saturated dead and live fuel extinguishes both components. No-fuel returns
   ! before any zero-load divisions, with zero reaction and base spread.
   mc = 10.0
-  call Calc_sb40_parameters(fuels,10,mc,beta,b,wind,r0,iboros)
+  call Calc_sb40_parameters (fuels,10,mc,beta,b,wind,r0,iboros)
   if (r0 /= 0.0 .or. iboros /= 0.0) error stop 'reaction above extinction'
-  call Calc_sb40_parameters(fuels,41,mc,beta,b,wind,r0,iboros)
+  call Calc_sb40_parameters (fuels,41,mc,beta,b,wind,r0,iboros)
   if (r0 /= 0.0 .or. iboros /= 0.0 .or. fuels%fgi(41) /= 0.0) error stop 'nonburnable reaction or inventory'
 
   ! Six SB40 classes retain the 1000h slot and independent live states. ROS
   ! must consume these class values instead of the deliberately wrong mean.
-  call fmc%Init(fuels,0.08,0.75,0,47,0,3,0,1.0,0.90)
+  call fmc%Init (fuels,0.08,0.75,0,47,0,3,0,1.0,0.90)
   if (size(fmc%fmc_gc,2) /= 6) error stop 'SB40 woody moisture class absent'
   mc = [0.06,0.07,0.08,0.08,0.75,0.90]
   do i = 1, 6
     fmc%fmc_gc(:,i,:) = mc(i)
   end do
-  call fmc%Average_moisture_classes(0,47,0,3,1,46,1,2,indices,aggregate,fuels)
-  loads = fuels%Moisture_loads(10,0.75)
-  call Check(aggregate(10,1),sum(loads*[0.06,0.07,0.08,0.08,0.75,0.90])/sum(loads),'component moisture mean')
+  call fmc%Average_moisture_classes (0,47,0,3,1,46,1,2,indices,aggregate,fuels)
+  loads = fuels%Moisture_loads (10,0.75)
+  call Check (aggregate(10,1),sum(loads*[0.06,0.07,0.08,0.08,0.75,0.90])/sum(loads),'component moisture mean')
   ! Distinct nondefault prescribed moistures must reach ROS through Init. An
   ! unrelated aggregate exposes accidental use of a fallback or the mean. Check
   ! all fuel groups so both herbaceous and woody initialization affect results.
-  call ros%Init(0,47,0,3,fuelmc_g_live=0.65,fuelmc_g_woody=1.10,fuelmc_g=0.05)
+  call ros%Init (0,47,0,3,fuelmc_g_live=0.65,fuelmc_g_woody=1.10,fuelmc_g=0.05)
   aggregate = 9.0
-  call ros%Set_params(0,47,0,3,1,46,1,2,fuels,indices,aggregate)
+  call ros%Set_params (0,47,0,3,1,46,1,2,fuels,indices,aggregate)
   mc = [0.05,0.05,0.05,0.05,0.65,1.10]
   do k = 1, 40
-    call Calc_sb40_parameters(fuels,k,mc,beta,b,wind,r0,iboros)
-    call Check(ros%r_0(k,1),r0,'ROS uses prescribed initialization moisture')
-    call Check(ros%iboros(k,1),iboros,'reaction uses prescribed initialization moisture')
+    call Calc_sb40_parameters (fuels,k,mc,beta,b,wind,r0,iboros)
+    call Check (ros%r_0(k,1),r0,'ROS uses prescribed initialization moisture')
+    call Check (ros%iboros(k,1),iboros,'reaction uses prescribed initialization moisture')
   end do
   ! Once class state is available, its values must supersede the prescribed
   ! controls, including distinct moisture for each dead size class.
-  call ros%Set_params(0,47,0,3,1,46,1,2,fuels,indices,aggregate,fmc%fmc_gc)
+  call ros%Set_params (0,47,0,3,1,46,1,2,fuels,indices,aggregate,fmc%fmc_gc)
   mc = [0.06,0.07,0.08,0.08,0.75,0.90]
-  call Calc_sb40_parameters(fuels,10,mc,beta,b,wind,r0,iboros)
-  call Check(ros%r_0(10,1),r0,'ROS uses component moisture')
-  call Heat_check()
+  call Calc_sb40_parameters (fuels,10,mc,beta,b,wind,r0,iboros)
+  call Check (ros%r_0(10,1),r0,'ROS uses component moisture')
+  call Check_moisture_slots ()
+  call Heat_check ()
   print *, 'SB40 unit checks passed'
 #ifdef DM_PARALLEL
-  call MPI_Finalize(ierr)
+  call MPI_Finalize (ierr)
 #endif
 contains
-  subroutine Heat_check()
+  !---------------
+  subroutine Check_moisture_slots ()
+
+    implicit none
+
+    ! TU1 (161) has all five nonzero dry loads. Use independent table values
+    ! [US short ton acre-1] so swapping moisture slots cannot pass by symmetry.
+    integer, parameter :: TU1 = 23
+    real, parameter :: INITIAL(6) = [0.03, 0.04, 0.05, 0.06, 0.75, 0.60]
+    real :: water(6), cured, expected, spread_initial
+    integer :: slot
+
+    ! Perturb just one class in one owned cell. The unused 1000 h moisture
+    ! must affect neither the dry-mass mean nor the rate of spread. Each
+    ! other class has a nonzero share of the heat sink at partial curing.
+    aggregate = -1.0
+    fmc%fmc_gc(TU1, :, 1) = INITIAL
+    call ros%Set_params (0, 47, 0, 3, TU1, TU1, 1, 1, fuels, indices, aggregate, fmc%fmc_gc)
+    spread_initial = ros%r_0(TU1, 1)
+    do slot = 1, 6
+      water = INITIAL
+      water(slot) = water(slot) + 0.02
+      fmc%fmc_gc(TU1, :, 1) = water
+      call fmc%Average_moisture_classes (0, 47, 0, 3, TU1, TU1, 1, 1, indices, aggregate, fuels)
+      call ros%Set_params (0, 47, 0, 3, TU1, TU1, 1, 1, fuels, indices, aggregate, fmc%fmc_gc)
+      cured = 0.20 * (1.20 - water(5))/0.90
+      expected = ((0.20 + cured)*water(1) + 0.90*water(2) + 1.50*water(3) + &
+          (0.20 - cured)*water(5) + 0.90*water(6))/3.70
+      call Check (aggregate(TU1, 1), expected, 'TU1 dry-load mean')
+      call Check (fuels%Calc_prescribed_moisture (TU1, water), expected, 'TU1 prescribed mean')
+      if (aggregate(TU1, 2) /= -1.0) error stop 'moisture write outside owned tile'
+      if (.not. ieee_is_finite(ros%r_0(TU1, 1))) error stop 'nonfinite TU1 spread'
+      select case (slot)
+        case (4)
+          if (ros%r_0(TU1, 1) /= spread_initial) error stop '1000 h moisture changed TU1 spread'
+        case default
+          if (ros%r_0(TU1, 1) == spread_initial) error stop 'active moisture class omitted from TU1 spread'
+      end select
+    end do
+
+  end subroutine Check_moisture_slots
+
+  !---------------
+  subroutine Heat_check ()
+
+    implicit none
+
     ! Equal dry mass consumption isolates GR6's 9000 versus 8000 BTU/lb heat
     ! content. Varying moisture changes latent heat only; NB dry inventory is
     ! zero even if the numerical consumption fraction is nonzero.
@@ -179,36 +226,49 @@ contains
     real :: mass(3,1), sensible(3,1), latent(3,1)
     real(REAL64) :: fraction(3,1)
     allocate(fuel_scott_burgan_t::grid%fuels)
-    call grid%fuels%Initialization(1.0)
+    call grid%fuels%Initialization (1.0)
     allocate(grid%fuel_index(3,1), grid%fmc_g(3,1))
     grid%fuel_index(:,1) = [1,6,41]
     grid%fmc_g(:,1) = [0.3,0.9,0.0]
     mass(:,1) = [1.0,1.0,0.0]
     fraction = 0.25_REAL64
-    call Calc_fire_fluxes(4.0,grid,1,3,1,1,1,3,1,1,1,3,1,1,mass,fraction,sensible,latent)
-    call Check(sensible(1,1),real(0.25_REAL64/4.0*8000.0*1055.0/0.45359237_REAL64),'dry-mass sensible heat')
-    call Check(sensible(2,1)/sensible(1,1),1.125,'GR6 category heat')
-    call Check(latent(2,1)/latent(1,1),1.46/0.86,'water per dry mass')
+    ! Separate tile calls must leave the neighboring fluxes intact.
+    sensible = -1.0
+    latent = -1.0
+    call Calc_fire_fluxes (4.0, grid, 1, 3, 1, 1, 1, 2, 1, 1, 1, 3, 1, 1, mass, fraction, sensible, latent)
+    if (sensible(3,1) /= -1.0 .or. latent(3,1) /= -1.0) error stop 'heat write outside owned tile'
+    call Calc_fire_fluxes (4.0, grid, 1, 3, 1, 1, 3, 3, 1, 1, 1, 3, 1, 1, mass, fraction, sensible, latent)
+    call Check (sensible(1,1),real(0.25_REAL64/4.0*8000.0*1055.0/0.45359237_REAL64),'dry-mass sensible heat')
+    call Check (sensible(2,1)/sensible(1,1),1.125,'GR6 category heat')
+    call Check (latent(2,1)/latent(1,1),1.46/0.86,'water per dry mass')
     if (sensible(3,1) /= 0.0 .or. latent(3,1) /= 0.0) error stop 'NB heat release'
-  end subroutine
+  end subroutine Heat_check
 
-  subroutine Reference(code,moisture,spread,reaction_dead,reaction_live)
+  subroutine Reference (code, moisture, spread, reaction_dead, reaction_live)
+
+    implicit none
+
     integer, intent(in) :: code
     real, intent(in) :: moisture(6), spread, reaction_dead, reaction_live
     real :: beta_ref,b_ref,wind_ref,r0_ref,iboros_ref,dead_ref,live_ref
-    call Calc_sb40_parameters(fuels,fuels%Resolve_fuel_index(code),moisture, &
+    call Calc_sb40_parameters (fuels,fuels%Resolve_fuel_index (code),moisture, &
         beta_ref,b_ref,wind_ref,r0_ref,iboros_ref,dead_ref,live_ref)
-    call Check(r0_ref,spread,'Behave zero-wind spread')
-    call Check(dead_ref,reaction_dead,'Behave dead reaction intensity')
-    call Check(live_ref,reaction_live,'Behave live reaction intensity')
-  end subroutine
+    call Check (r0_ref,spread,'Behave zero-wind spread')
+    call Check (dead_ref,reaction_dead,'Behave dead reaction intensity')
+    call Check (live_ref,reaction_live,'Behave live reaction intensity')
+  end subroutine Reference
 
-  subroutine Check(actual,expected,description)
+  subroutine Check (actual, expected, description)
+
+    implicit none
+
     real, intent(in) :: actual,expected
     character(len=*), intent(in) :: description
+
+    if (.not. ieee_is_finite(actual)) error stop 'nonfinite SB40 numerical result'
     if (abs(actual-expected) > 2.e-6*max(abs(expected),1.e-5)) then
       print *, description,actual,expected
       error stop 'SB40 numerical check failed'
     end if
-  end subroutine
-end program
+  end subroutine Check
+end program sb40_unit

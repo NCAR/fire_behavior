@@ -93,13 +93,13 @@ native mode. Additional classifications require an explicit documented mapping.
 Component fuel and moisture treatment
 -------------------------------------
 
-The abstract ``fuel_t`` interface requires each fuel family to implement
-``Resolve_fuel_index`` and ``Calc_effective_dead_load``. Anderson returns its
-existing ``fgi`` for the latter. SB40 returns dead size-class load plus the
-currently cured herbaceous load. The shared ``Resolve_fuel_indices`` method
-handles the grid traversal and validation; the driver supplies tile bounds
-after initializing the selected fuel tables. This keeps grid-state ownership
-out of the fuel classes while making the scalar mapping family-specific.
+Each fuel family maps an external code to one table row with
+``Resolve_fuel_index``. The shared ``Resolve_fuel_indices`` method traverses
+owned tiles and checks for invalid codes across ranks before table lookup.
+``Calc_effective_dead_load`` returns Anderson's oven-dry ``fgi`` or the SB40
+dead load including cured herbaceous material. ``Moisture_loads`` maps loads
+to moisture classes. ``Calc_prescribed_moisture`` returns the prescribed
+Anderson dead value or the SB40 dry-mass mean at the prescribed moisture.
 
 SB40 herbaceous/woody loads and SAV arrays reside in ``fuel_scott_burgan_t``.
 They are populated and used by the component calculation. Anderson keeps its
@@ -145,10 +145,45 @@ evolving class state. Specify these moistures deliberately for the case:
      fuelmc_g_woody = 0.90,
    /
 
-With ``fmoist_run = .false.``, prescribed dead and live moistures supply the
-component ROS calculation. With evolving moisture enabled, SB40 uses six FMC
-classes: 1-hour, 10-hour, 100-hour, 1000-hour, herbaceous, and woody. The 1000-hour
-slot retains its meaning but has zero load in the standard SB40 tables.
+With ``fmoist_run = .false.``, the namelist supplies component moisture.
+With evolving moisture, ``fmc_gc(i, class, j)`` stores water mass per unit
+oven-dry fuel mass [kg kg-1] in memory and in the restart. The table maps
+the SB40 moisture axis to the six reaction components in ``Component_loads``.
+
+.. list-table:: SB40 moisture and reaction components
+   :header-rows: 1
+
+   * - Class
+     - Moisture
+     - Initial control
+     - Reaction components using this moisture
+   * - 1
+     - Dead 1 h
+     - ``fuelmc_g``
+     - 1 (dead 1 h) and 4 (cured herbaceous)
+   * - 2
+     - Dead 10 h
+     - ``fuelmc_g``
+     - 2 (dead 10 h)
+   * - 3
+     - Dead 100 h
+     - ``fuelmc_g``
+     - 3 (dead 100 h)
+   * - 4
+     - Dead 1000 h
+     - ``fuelmc_g``
+     - None. The class evolves with zero load.
+   * - 5
+     - Live herbaceous
+     - ``fuelmc_g_live``
+     - 5 (remaining live herbaceous). Also sets the transfer to 4.
+   * - 6
+     - Live woody
+     - ``fuelmc_g_woody``
+     - 6 (live woody)
+
+The four evolving dead classes start at equilibrium with the forcing.
+The two live classes start at the corresponding namelist values.
 Anderson retains five classes. Both live classes retain the existing very long
 relaxation time of 1e9 hours; separate state variables do not constitute a
 physiological vegetation-moisture model. Curing uses current herbaceous state
@@ -163,13 +198,13 @@ Consumption and coupled heat
 ----------------------------
 
 ``fuel_load_g`` holds total consumable dry mass, including live components.
-Curing changes the partition but not this inventory. The existing common
-exponential consumption fraction is retained for all components; this is not
-a separate live-fuel burnup model. SB40 heat release uses each model's heat
-content (including GR6), dry mass consumed, and moisture expressed per unit dry
-mass. Anderson retains its existing arithmetic, including its legacy
-wet/dry-load factors. Correcting those factors for Anderson is outside this
-change.
+Curing redistributes this inventory. All components share the same exponential
+consumption fraction. For a dry mass consumption rate ``R`` [kg m-2 s-1],
+sensible heat flux is ``R H`` and latent heat flux is
+``R (fmc_g + 0.56) XLV`` [W m-2]. Anderson uses 17.433 MJ kg-1 for ``H``.
+SB40 uses 8000 BTU lb-1 except for GR6, which uses 9000 BTU lb-1.
+Both families use the dry mass directly for combustion. Moisture still
+affects spread through ignition energy and damping.
 
 Consequently, ``Init_fuel_vars`` uses total ``fgi`` for the consumable inventory.
 Using ``Calc_effective_dead_load`` there would discard the live inventory and

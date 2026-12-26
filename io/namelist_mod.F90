@@ -400,10 +400,10 @@
       ! Prescribed moisture may describe dry fuel, but must be a physical mass ratio.
       if (.not. ieee_is_finite (this%fuelmc_g)) call Stop_simulation ('fuelmc_g must be finite')
       if (this%fuelmc_g < 0.0) call Stop_simulation ('fuelmc_g must be nonnegative')
-      if (.not. ieee_is_finite(this%fuelmc_g_live)) call Stop_simulation('fuelmc_g_live must be finite')
-      if (this%fuelmc_g_live < 0.0) call Stop_simulation('fuelmc_g_live must be nonnegative')
-      if (.not. ieee_is_finite(this%fuelmc_g_woody)) call Stop_simulation('fuelmc_g_woody must be finite')
-      if (this%fuelmc_g_woody < 0.0) call Stop_simulation('fuelmc_g_woody must be nonnegative')
+      if (.not. ieee_is_finite(this%fuelmc_g_live)) call Stop_simulation ('fuelmc_g_live must be finite')
+      if (this%fuelmc_g_live < 0.0) call Stop_simulation ('fuelmc_g_live must be nonnegative')
+      if (.not. ieee_is_finite(this%fuelmc_g_woody)) call Stop_simulation ('fuelmc_g_woody must be finite')
+      if (this%fuelmc_g_woody < 0.0) call Stop_simulation ('fuelmc_g_woody must be nonnegative')
       if (this%fire_is_real_perim .and. this%fire_num_ignitions /= 1) &
           call Stop_simulation ('perimeter mode requires one ignition record for its ignition time')
       if (.not. this%fire_is_real_perim .and. this%fire_num_ignitions <= 0) &

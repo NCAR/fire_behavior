@@ -708,11 +708,12 @@
 
     end subroutine Init_domain
 
-    subroutine Init_fuel_vars (this)
+    subroutine Init_fuel_vars (this, moisture)
 
       implicit none
 
       class (state_fire_t), intent(in out) :: this
+      real, intent (in) :: moisture(:)
 
       integer :: ij, i, j, ifts, ifte, jfts, jfte, k
 
@@ -730,6 +731,7 @@
             ! Consumable dry inventory: curing repartitions SB40 components but
             ! must not change this mass or reset the accumulated burn fraction.
             this%fuel_load_g(i, j) = this%fuels%fgi(k)
+            this%fmc_g(i, j) = this%fuels%Calc_prescribed_moisture (k, moisture)
             if (k == this%fuels%no_fuel_cat) then
                 ! Just what was there before
               this%fuel_time(i, j) = 7.0 / 0.85

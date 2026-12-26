@@ -1,6 +1,7 @@
   module fuel_mod
 
     use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+
     use stderrout_mod, only : Stop_simulation, Print_message
     use mpi_mod, only : Sum_across_mpi_tasks
 
@@ -10,10 +11,13 @@
 
     public :: fuel_t, FUEL_ANDERSON, FUEL_SCOTT_BURGAN, UNKNOWN_FUEL_CAT, Crosswalk_from_scottburgan_to_anderson
 
+    public :: Prescribed_moisture, MAX_MOISTURE_CLASSES
+
+    integer, parameter :: MAX_MOISTURE_CLASSES = 6
     integer, parameter :: FUEL_ANDERSON = 1, FUEL_SCOTT_BURGAN = 2, UNKNOWN_FUEL_CAT = 0
 
     type, abstract :: fuel_t
-       integer :: n_fuel_cat, no_fuel_cat
+      integer :: n_fuel_cat, no_fuel_cat
       integer :: n_moisture_classes = 5
         ! Initial oven-dry surface fuel load [kg m-2]
       real, dimension(:), allocatable :: fgi
@@ -37,9 +41,8 @@
       real, dimension(:), allocatable :: se
         ! fuelmce: moisture content of extinction
       real, dimension(:), allocatable :: fuelmce
-        ! Component loads [US short ton acre-1]. fgi_live belongs to the
-        ! Anderson five-class representation and is unallocated for SB40.
-      real, dimension(:), allocatable :: fgi_1h, fgi_10h, fgi_100h, fgi_1000h, fgi_live
+      ! Dead loads shared by both tables [US short ton acre-1].
+      real, dimension(:), allocatable :: fgi_1h, fgi_10h, fgi_100h
         ! wind adjustment factor
       real, dimension(:), allocatable :: waf
     contains
@@ -47,7 +50,8 @@
       procedure (Resolve_fuel_index), deferred :: Resolve_fuel_index
       procedure (Calc_effective_dead_load), deferred :: Calc_effective_dead_load
       procedure, public :: Resolve_fuel_indices
-      procedure, public :: Moisture_loads
+      procedure (Moisture_loads), deferred :: Moisture_loads
+      procedure (Calc_prescribed_moisture), deferred :: Calc_prescribed_moisture
       procedure, public :: Check_fuels => Check_fuels
       procedure, public :: Calc_wind_adjustment_factor => Calc_wind_adjustment_factor
     end type fuel_t
@@ -55,41 +59,77 @@
     abstract interface
       subroutine Initialization (this, fuelmc_c)
         import :: fuel_t
+        implicit none
         class (fuel_t), intent (in out) :: this
         real, intent(in) :: fuelmc_c
       end subroutine Initialization
-      pure integer function Resolve_fuel_index(this, external_code) result(idx)
-        import :: fuel_t
-        class(fuel_t), intent(in) :: this
-        integer, intent(in) :: external_code
-      end function
 
-      pure real function Calc_effective_dead_load(this, k, mc_live) result(load)
+      pure function Resolve_fuel_index (this, external_code) result (return_value)
         import :: fuel_t
-        class(fuel_t), intent(in) :: this
-        integer, intent(in) :: k
-        real, intent(in) :: mc_live
-      end function
+        implicit none
+        class (fuel_t), intent (in) :: this
+        integer, intent (in) :: external_code
+        integer :: return_value
+      end function Resolve_fuel_index
+
+      pure function Calc_effective_dead_load (this, k, mc_live) result (return_value)
+        import :: fuel_t
+        implicit none
+        class (fuel_t), intent (in) :: this
+        integer, intent (in) :: k
+        real, intent (in) :: mc_live
+        real :: return_value
+      end function Calc_effective_dead_load
+
+      ! Return dry loads in the order of the moisture state [US short ton acre-1].
+      pure function Moisture_loads (this, k, mc_live) result (return_value)
+        import :: fuel_t
+        implicit none
+        class (fuel_t), intent (in) :: this
+        integer, intent (in) :: k
+        real, intent (in) :: mc_live
+        real :: return_value(this%n_moisture_classes)
+      end function Moisture_loads
+
+      pure function Calc_prescribed_moisture (this, k, moisture) result (return_value)
+        import :: fuel_t
+        implicit none
+        class (fuel_t), intent (in) :: this
+        integer, intent (in) :: k
+        real, intent (in) :: moisture(:)
+        real :: return_value
+      end function Calc_prescribed_moisture
     end interface
 
   contains
 
-    pure function Moisture_loads(this, k, mc_live) result(loads)
-      class(fuel_t), intent(in) :: this
-      integer, intent(in) :: k
-      real, intent(in) :: mc_live
-      real :: loads(this%n_moisture_classes)
-      ! Anderson retains its original five-class weighting in short tons/acre.
-      loads = [this%fgi_1h(k), this%fgi_10h(k), this%fgi_100h(k), this%fgi_1000h(k), this%fgi_live(k)]
-    end function
+    !---------------
+    ! Initial water mass per unit dry mass [kg kg-1]. Anderson uses the first
+    ! five slots. SB40 distinguishes herbaceous and woody live moisture.
+    pure function Prescribed_moisture (dead, live, woody) result (return_value)
 
-    subroutine Resolve_fuel_indices(this, ifms, ifme, jfms, jfme, num_tiles, &
+      implicit none
+
+      real, intent (in) :: dead, live, woody
+
+      real :: return_value(MAX_MOISTURE_CLASSES)
+
+      return_value = [dead, dead, dead, dead, live, woody]
+
+    end function Prescribed_moisture
+
+    !---------------
+    subroutine Resolve_fuel_indices (this, ifms, ifme, jfms, jfme, num_tiles, &
         i_start, i_end, j_start, j_end, nfuel_cat, fuel_index, comm)
+
+      implicit none
+
       class(fuel_t), intent(in) :: this
       integer, intent(in) :: ifms, ifme, jfms, jfme, num_tiles, comm
       integer, intent(in) :: i_start(num_tiles), i_end(num_tiles), j_start(num_tiles), j_end(num_tiles)
       real, intent(in) :: nfuel_cat(ifms:ifme,jfms:jfme)
       integer, intent(out) :: fuel_index(ifms:ifme,jfms:jfme)
+
       integer :: tile, i, j, idx, unknown, samples
       real :: global_unknown
       character(len=200) :: msg
@@ -106,9 +146,9 @@
             ! Validate before INT: missing, nonfinite and fractional map values
             ! must not truncate to valid categories or reach a table subscript.
             if (ieee_is_finite(nfuel_cat(i,j))) then
-              if (nfuel_cat(i,j) >= 1.0 .and. nfuel_cat(i,j) <= 1000000.0) then
+              if (nfuel_cat(i,j) >= 1.0 .and. nfuel_cat(i,j) < real(huge(idx))) then
                 if (nfuel_cat(i,j) == real(int(nfuel_cat(i,j)))) &
-                    idx = this%Resolve_fuel_index(int(nfuel_cat(i,j)))
+                    idx = this%Resolve_fuel_index (int(nfuel_cat(i,j)))
               end if
             end if
             fuel_index(i,j) = idx
@@ -118,10 +158,10 @@
       end do
       !$omp end parallel do
       ! MPI and diagnostics remain on the initial thread after tile completion.
-      call Sum_across_mpi_tasks(real(unknown), comm, global_unknown)
+      call Sum_across_mpi_tasks (real(unknown), comm, global_unknown)
       if (global_unknown > 0.0) then
         write(msg,'(a,i0,a,i0)') 'Unknown fuel categories: local_count=',unknown,' global_count=',nint(global_unknown)
-        call Print_message(trim(msg))
+        call Print_message (trim(msg))
         samples = 0
         do tile = 1, num_tiles
           do j = j_start(tile), j_end(tile)
@@ -129,13 +169,13 @@
               idx = fuel_index(i,j)
               if ((idx <= 0 .or. idx > this%n_fuel_cat + 1) .and. samples < 8) then
                 write(msg,'(a,es16.8,a,i0,a,i0)') '  invalid external fuel code ',nfuel_cat(i,j),' at i=',i,' j=',j
-                call Print_message(trim(msg))
+                call Print_message (trim(msg))
                 samples = samples + 1
               end if
             end do
           end do
         end do
-        call Stop_simulation('Unknown nfuel_cat values require explicit fuel or nonburnable mapping')
+        call Stop_simulation ('Unknown nfuel_cat values require explicit fuel or nonburnable mapping')
       end if
     end subroutine Resolve_fuel_indices
 
