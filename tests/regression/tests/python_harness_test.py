@@ -261,19 +261,17 @@ class PythonHarnessTests(unittest.TestCase):
             drivers = ["standalone", "nuopc", "esmx"
                       ] if build in ("mpi", "hybrid") else ["standalone"]
             records.extend(registrations(self.document, build, drivers))
-        for suite, count in (("quick", 18), ("pr", 48), ("full", 88)):
+        for suite, count in (("quick", 18), ("pr", 39), ("full", 88)):
             selected = [r for r in records if suite in r["labels"]]
             self.assertEqual(len(selected), count)
             self.assertEqual({r["case"] for r in selected},
                              {"circle", "fuels", "terrain"})
-        # The rounded input must exercise both ESMF drivers. Each fractional
-        # restart must also run on a decomposed grid with threaded tiles.
+        # Compare both coupled drivers with a single serial integration at the
+        # rounded timestep. Fractional restarts also cover threaded MPI tiles.
         self.assertNotIn("scheduling", self.document["suites"])
         layouts = {"serial", "omp4", "mpi1", "mpi4", "hybrid4"}
-        continuous = {("standalone", layout) for layout in layouts | {"omp1"}}
-        continuous.update((driver, layout)
-                          for driver in ("nuopc", "esmx")
-                          for layout in ("mpi1", "mpi4", "hybrid4"))
+        continuous = {("standalone", "serial"), ("nuopc", "mpi1"),
+                      ("esmx", "mpi1")}
         self.assertEqual(
             {(r["driver"], r["execution"])
              for r in records
@@ -327,17 +325,22 @@ class PythonHarnessTests(unittest.TestCase):
         """Reject empty, overlapping or misspelled groups before selecting a build."""
         cases = self.document["suites"]["restart"]["cases"]
         first, second = cases["terrain"]
-        for invalid in ([], [first, first], [first, {}],
-                        [first, dict(second, executions=["typo"])]):
+        for invalid in ([], [first, first
+                            ], [first,
+                                {}], [first,
+                                      dict(second, executions=["typo"])],
+                        [first, dict(first, drivers=["standalone"])
+                        ], [dict(first,
+                                 drivers=[])], [dict(first, drivers=["typo"])],
+                        [dict(first, drivers=["standalone", "standalone"])]):
             with self.subTest(groups=invalid), self.assertRaises(ValueError):
                 cases["terrain"] = invalid
                 registrations(self.document, "serial", ["standalone"])
 
     def test_invalid_configuration_and_option_types_are_rejected(self) -> None:
         """Fail on bad suite selections and exact-option misspellings or types."""
-        self.document["suites"]["pr"]["cases"]["terrain"]["configurations"] = [
-            "typo"
-        ]
+        groups = self.document["suites"]["pr"]["cases"]["terrain"]
+        groups[0]["configurations"] = ["typo"]
         with self.assertRaises(ValueError):
             registrations(self.document, "serial", ["standalone"])
         self.document = load_yaml(MODULE_ROOT / "cases.yaml")

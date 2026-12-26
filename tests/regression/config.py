@@ -194,7 +194,7 @@ def _validate_override(values: dict[str, Any], context: str) -> None:
 
 def _case_selections(
         selection: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
-    """Allow disjoint configuration groups to use different execution layouts."""
+    """Allow different layouts for each configuration and driver."""
     for case, choices in selection["cases"].items():
         # Keep the single mapping for cases that share one set of layouts.
         groups = choices if isinstance(choices, list) else [choices]
@@ -245,14 +245,18 @@ def validate_document(document: dict[str, Any]) -> None:
             raise ValueError(f"Unknown scale in {suite}")
         selected_configs = set()
         for case, choices in _case_selections(selection):
-            _expect_keys(choices, {"configurations", "executions"},
+            _expect_keys(choices, {"configurations", "executions", "drivers"},
                          f"{suite}.{case}")
             if case not in document["cases"]:
                 raise ValueError(f"Unknown case {case} in {suite}")
+            definition = document["cases"][case]
+            # Without a driver filter, retain the case's full driver selection.
+            group = {"drivers": definition["drivers"], **choices}
             for key, available in (("configurations",
-                                    document["cases"][case]["configurations"]),
-                                   ("executions", document["executions"])):
-                selected = choices.get(key)
+                                    definition["configurations"]),
+                                   ("executions", document["executions"]),
+                                   ("drivers", definition["drivers"])):
+                selected = group.get(key)
                 if not isinstance(selected, list) or not selected:
                     raise ValueError(f"Expected {key} list in {suite}.{case}")
                 if not all(
@@ -261,13 +265,14 @@ def validate_document(document: dict[str, Any]) -> None:
                     raise ValueError(f"Unknown {key} in {suite}.{case}")
                 if len(set(selected)) != len(selected):
                     raise ValueError(f"Repeated {key} in {suite}.{case}")
-            # Each configuration has one explicit execution list per suite.
-            # Catch overlaps before CTest registration merges identical names.
+            # One schedule may use a serial control and MPI coupled drivers.
+            # Each driver must have a single layout list for that configuration.
             for name in choices["configurations"]:
-                if (case, name) in selected_configs:
-                    raise ValueError(
-                        f"Repeated configuration {name} in {suite}.{case}")
-                selected_configs.add((case, name))
+                for driver in group["drivers"]:
+                    if (case, name, driver) in selected_configs:
+                        raise ValueError(
+                            f"Repeated {name} for {driver} in {suite}.{case}")
+                    selected_configs.add((case, name, driver))
 
 
 #--------------------------------------------------------------------------------
@@ -311,6 +316,8 @@ def registrations(document: dict[str, Any], variant: str,
     for suite, selection in document["suites"].items():
         scale = selection["scale"]
         for case, choices in _case_selections(selection):
+            selected_drivers = choices.get("drivers",
+                                           document["cases"][case]["drivers"])
             for configuration in choices["configurations"]:
                 for execution in choices["executions"]:
                     layout = document["executions"][execution]
@@ -323,7 +330,7 @@ def registrations(document: dict[str, Any], variant: str,
                         if spec.get(
                                 "restart_splits") and driver != "standalone":
                             continue
-                        if driver not in document["cases"][case]["drivers"]:
+                        if driver not in selected_drivers:
                             continue
                         name = f"{driver}_{case}_{configuration}_{scale}_{execution}"
                         record = records.setdefault(

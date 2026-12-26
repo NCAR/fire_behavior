@@ -18,10 +18,10 @@ at time zero, and moisture updates every fire step.
 | nested | 0.277777777777778 | 5/18 | 60 | 15 | 20 | 10 | 10, 30 |
 
 The `pr` suite uses `schedule_rounded` to exercise normalization of the
-six-digit timestep during standalone and coupled integration. Its 12 runs
-include six standalone layouts (`serial`, `omp1`, `omp4`, `mpi1`, `mpi4`,
-`hybrid4`) and three layouts each for NUOPC and ESMX (`mpi1`, `mpi4`,
-`hybrid4`). The 36 existing reference runs retain their original coverage.
+six-digit timestep during standalone and coupled integration. Each driver runs
+once. The standalone serial run supplies the reference for the one-rank MPI
+runs of NUOPC and ESMX. The 36 existing reference runs retain their original
+coverage across serial, OpenMP, MPI and hybrid layouts.
 
 The `restart` suite exercises all three fractional schedules in standalone
 `serial` and `hybrid4` runs. Each case compares an uninterrupted run with a

@@ -33,9 +33,11 @@ using the same four builds. The `restart` suite selects standalone runs even
 when the parent case also supports NUOPC and ESMX.
 
 Within a suite, each case accepts a single mapping of `configurations` and
-`executions` or a list of such mappings. Each configuration belongs to
-one group per case and suite. The harness runs it on every layout in that
-group. For example, `suites.restart.cases.terrain` keeps five layouts for
+`executions` or a list of such mappings. An optional `drivers` list restricts
+a group to a subset of the case's supported drivers. Each configuration and
+driver pair belongs to at most one group per case and suite. The rounded
+terrain schedule uses `serial` for standalone and `mpi1` for NUOPC and ESMX.
+The `suites.restart.cases.terrain` selection keeps five layouts for
 the integer-step moisture cases and two for fractional scheduling.
 
 ```yaml

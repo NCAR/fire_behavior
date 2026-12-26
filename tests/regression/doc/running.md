@@ -54,8 +54,8 @@ per rank, use at least 16 allocated CPUs and a separate build directory:
     --prefix="$PWD/install/hybrid-strict"
 ```
 
-This selects five standalone cases and six coupled terrain cases for a total
-of 11 runs. The complete four-build PR matrix has 48 runs and 55 cross-execution
+This selects four standalone cases and four coupled terrain cases for a total
+of eight runs. The complete four-build PR matrix has 39 runs and 42 cross-execution
 comparisons. The shared `github-pr` reference retains the original 36 names;
 the additional fractional-step cases have no stored reference.
 
@@ -140,7 +140,7 @@ The suite options are defined in [regression.py](../regression.py):
 | Option | Tests selected |
 |---|---|
 | `quick` | Default. Unit tests plus the four default case/configuration combinations in serial, and both terrain wind configurations with `omp4`, `mpi4`, or `hybrid4`, where supported. |
-| `pr` | Unit tests, the four default case/configuration combinations, and the rounded fractional-step terrain configuration across `serial`, `omp1`, `omp4`, `mpi1`, `mpi4`, and `hybrid4`, where supported. |
+| `pr` | Unit tests and four default case/configuration combinations on all supported layouts. The rounded fractional-step terrain case runs in standalone `serial` and in NUOPC and ESMX with `mpi1`. |
 | `full` | Unit tests plus the larger experiments: 320 × 320 grids, 3600 s integrations, both method pairs `(9,4)` and `(2,4)`, and the additional `mpi8` execution. Requires `CFBM_FULL_TESTS=ON`. |
 | `unit` | Unit Fortran tests and the Python harness tests. No generated fire-case integrations. |
 | `restart` | Moisture initialization unit checks, Python harness checks, and standalone continuous/restarted cases in serial, OpenMP, MPI, and hybrid layouts. Includes fractional restart phase, legacy clock metadata, and schedule rejection checks. See [restart continuity](restart.md) and [event schedules](scheduling.md). |
@@ -349,7 +349,7 @@ it, then resubmit. Avoid concurrent submissions of the same commit/date.
 
 The job clones the local repository, checks out the revision present when the
 job starts, loads `env/derecho/gnu-12.2.0`, and builds four Strict configurations.
-The `pr` suite includes unit checks, 48 model runs, 55 cross-execution comparisons and
+The `pr` suite includes unit checks, 39 model runs, 42 cross-execution comparisons and
 36 comparisons against the approved `github-pr` baseline. The environment uses
 GNU 12.2, Cray MPICH 8.1.25, NetCDF 4.9.2, ESMF 8.5.0, and shared NPL Python.
 The build loop calls `compile.sh` once per configuration; each call builds only

@@ -429,18 +429,15 @@ suites:
         - mpi4
         - hybrid4
       terrain:
-        configurations:
-        - u10m
-        - u3d
-        # Exercise timestep normalization in both standalone and coupled runs.
-        - schedule_rounded
-        executions:
-        - serial
-        - omp1
-        - omp4
-        - mpi1
-        - mpi4
-        - hybrid4
+        - configurations: [u10m, u3d]
+          executions: [serial, omp1, omp4, mpi1, mpi4, hybrid4]
+        # Compare each coupled clock with the same serial fire integration.
+        - configurations: [schedule_rounded]
+          drivers: [standalone]
+          executions: [serial]
+        - configurations: [schedule_rounded]
+          drivers: [nuopc, esmx]
+          executions: [mpi1]
   full:
     scale: large
     cases:

@@ -48,8 +48,8 @@ history](validation.md).
 ## GitHub review and activation
 
 CI runs `pr` and `restart` using all four GNU Strict builds: serial, OpenMP,
-MPI and hybrid, with NUOPC/ESMX in the latter two. The `pr` suite's 48 generated
-runs produce 55 cross-execution comparisons. The `restart` suite compares
+MPI and hybrid, with NUOPC/ESMX in the latter two. The `pr` suite's 39 generated
+runs produce 42 cross-execution comparisons. The `restart` suite compares
 continuous and segmented standalone integrations from the same revision and
 does not use a stored baseline. Both suites must pass. Unit checks run in each
 build.
