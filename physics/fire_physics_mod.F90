@@ -32,19 +32,17 @@
 
       integer :: i, j
       real(REAL64) :: dmass
-      real :: bmst
-
 
       do j = jfts, jfte
         do i = ifts, ifte
-            ! surface fuel dry mass burnt this call [kg/m2]
+          ! Surface dry fuel mass consumed during this fire step [kg m-2]
           dmass = fuel_load_g(i, j) * fuel_frac_burnt_dt(i, j)
-          bmst = grid%fmc_g(i, j)/(1.0 + grid%fmc_g(i, j))
-            ! surface fire sensible heat flux [W/m2]
-          grnhft(i, j) = (dmass / dt) * (1.0 - bmst) * CMBCNST
-            ! surface fire latent heat flux [W/m2]
-            ! Assume 56% of cellulose molecule mass is water.
-          grnqft(i, j) = (bmst + (1.0 - bmst) * 0.56) * (dmass / dt) * XLV
+
+          ! Sensible heat released by dry fuel combustion [W m-2]
+          grnhft(i, j) = (dmass / dt) * CMBCNST
+
+          ! Latent heat from fuel moisture and combustion water [W m-2]
+          grnqft(i, j) = (grid%fmc_g(i, j) + 0.56) * (dmass / dt) * XLV
         end do
       end do
 

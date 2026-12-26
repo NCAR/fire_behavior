@@ -65,7 +65,7 @@
       real, dimension(:, :), allocatable :: lfn_s2 ! "level set function for reinitialization integration" "1"
       real, dimension(:, :), allocatable :: lfn_s3 ! "level set function for reinitialization integration" "1"
       real, dimension(:, :), allocatable :: lfn_out
-      real, dimension(:, :), allocatable :: fuel_load_g ! [kg m-2]
+      real, dimension(:, :), allocatable :: fuel_load_g ! Initial dry surface fuel load [kg m-2]
       real, dimension(:, :), allocatable :: flame_length ! "fire flame length" "m"
       real, dimension(:, :), allocatable :: ros_front ! "rate of spread at fire front" "m/s"
       real, dimension(:, :), allocatable :: tign_g ! "ignition time on ground" "s"

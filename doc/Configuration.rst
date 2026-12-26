@@ -303,7 +303,18 @@ output fields retain their existing single-precision NetCDF representation.
    default corresponds to 20 g of smoke per kilogram of burned fuel.
 
 ``fuelmc_g``: *real* (Default: ``0.08``)
-   Fuel moisture content ground (Dead :term:`FMC`)
+   Ground dead fuel moisture content (:term:`FMC`), in kg water per kg dry fuel.
+   Anderson surface loads are oven-dry masses. The spread calculation uses
+   this dry load directly. Moisture still affects preignition heat, damping
+   and extinction.
+
+   For each kilogram of dry fuel consumed, sensible heat release is
+   17.433 MJ. Latent heat accounts for the fuel water plus 0.56 kg of water
+   from combustion. At a fixed consumption rate and moisture ratio ``M``,
+   both fluxes increase by a factor of ``1 + M`` relative to versions that
+   divided the dry load by ``1 + M``. Changes in spread can also change
+   consumption. Regenerate comparison runs with the same model version
+   when assessing reproducibility.
 
 ``fuelmc_g_live``: *real* (Default: ``0.30``)
    Fuel moisture content ground (Live :term:`FMC`). 30% Completely cured, treat as dead fuel
