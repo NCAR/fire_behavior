@@ -155,9 +155,26 @@ def check_checkpoint(path: Path, spec: dict[str, Any],
                     reasons.append(f"Incorrect scheduled moisture time: {name}")
             if "fmc_gc" in dataset.variables:
                 variable = dataset["fmc_gc"]
+                # Anderson has a single live class. SB40 must preserve the
+                # separate herbaceous and woody states across a split.
+                native = fire["fuel_opt"] == 2
+                classes = 6 if native else 5
+                if native and getattr(dataset, "sb40_formulation", None) != 1:
+                    reasons.append("Incorrect SB40 formulation")
                 if (variable.dimensions != ("ny", "moisture_class", "nx") or
-                        variable.shape[1] != 5):
-                    reasons.append("Incorrect five-class moisture dimensions")
+                        variable.shape[1] != classes):
+                    reasons.append(
+                        f"Expected {classes} moisture classes in (ny, moisture_class, nx) order"
+                    )
+                elif native and seconds == step:
+                    # The first checkpoint precedes any relaxation of live
+                    # moisture. Check class order against the namelist values.
+                    for slot, name in enumerate(
+                        ("fuelmc_g_live", "fuelmc_g_woody"), start=4):
+                        if not np.all(
+                                variable[:, slot, :] == np.float32(fire[name])):
+                            reasons.append(
+                                f"Initial SB40 class differs from {name}")
                 # Positive, finite moisture is required for these nonzero initial
                 # values and dry forcing. Zero-filled uninitialized storage fails.
                 if np.any(variable[:] <= 0) or np.any(variable[:] >= 1):

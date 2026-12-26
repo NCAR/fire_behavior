@@ -208,6 +208,43 @@ cases:
         namelist:
           fire:
             wind_vinterp_opt: 1
+      # Offset each row by seven codes to put all 40 models and all six
+      # nonburnable categories inside the delayed ignition perimeter.
+      sb40:
+        inputs: &sb40_inputs
+          fuel:
+            family: SB40
+            uniform_category: 101
+            strip_axis: diagonal
+            row_shift: 7
+            categories: [101, 102, 103, 104, 105, 106, 107, 108, 109,
+                         121, 122, 123, 124,
+                         141, 142, 143, 144, 145, 146, 147, 148, 149,
+                         161, 162, 163, 164, 165,
+                         181, 182, 183, 184, 185, 186, 187, 188, 189,
+                         201, 202, 203, 204, 14, 91, 92, 93, 98, 99]
+        namelist:
+          time:
+            interval_output: 12
+          fire: &sb40_fire
+            fuel_opt: 2
+            fuelmc_g_live: 0.75
+            fuelmc_g_woody: 0.90
+            fmoist_run: true
+            fmoist_freq: 0
+            fmoist_dt: 16.0
+      # Resume between the moisture updates at 20 and 36 s. The 28 s
+      # checkpoint must retain the forcing from 24 s and both live classes.
+      sb40_restart:
+        inputs: *sb40_inputs
+        restart_splits: [28]
+        namelist:
+          time:
+            interval_output: 12
+            restart_interval: 4
+          atm:
+            interval_atm: 12
+          fire: *sb40_fire
       schedule_03:
         duration_seconds: 72
         namelist:
@@ -378,10 +415,10 @@ suites:
       terrain:
         - configurations: [restart_time, restart_step]
           executions: [serial, omp4, mpi1, mpi4, hybrid4]
-        # Compare each fractional clock in serial and on a decomposed grid
-        # with threaded tiles. The moisture cases above cover all five layouts.
+        # Check fractional clocks and native SB40 in serial and on a
+        # decomposed grid with threaded tiles.
         - configurations: [schedule_03_restart, schedule_rounded_restart,
-                           schedule_nested_restart]
+                           schedule_nested_restart, sb40_restart]
           executions: [serial, hybrid4]
   quick:
     scale: small
@@ -438,6 +475,12 @@ suites:
         - configurations: [schedule_rounded]
           drivers: [nuopc, esmx]
           executions: [mpi1]
+        - configurations: [sb40]
+          drivers: [standalone]
+          executions: [serial, hybrid4]
+        - configurations: [sb40]
+          drivers: [nuopc, esmx]
+          executions: [mpi4]
   full:
     scale: large
     cases:

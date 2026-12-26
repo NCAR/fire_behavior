@@ -48,6 +48,7 @@ NAMELIST_TYPES = {
         "fmoist_dt": float,
         "fuelmc_g": float,
         "fuelmc_g_live": float,
+        "fuelmc_g_woody": float,
         "ideal_opt": int,
         "devel_opt": int,
         "fuel_opt": int,
@@ -68,7 +69,9 @@ INPUT_KEYS = {
         "kind", "base_elevation_m", "amplitude_m", "wavelength_x_m",
         "wavelength_y_m", "ideal_dz_dx", "ideal_dz_dy"
     },
-    "fuel": {"family", "uniform_category", "categories", "strip_axis"},
+    "fuel": {
+        "family", "uniform_category", "categories", "strip_axis", "row_shift"
+    },
     "ignition": {
         "kind", "center_x_fraction", "center_y_fraction", "line_x_fraction",
         "line_y_start_fraction", "line_y_end_fraction"
@@ -98,6 +101,14 @@ SCIENCE_KEYS = {
 DRIVERS = {"standalone", "nuopc", "esmx"}
 BUILDS = {"serial", "omp", "mpi", "hybrid"}
 ALLOWED_METHOD_PAIRS = {(9, 4), (2, 4)}
+
+# External map identifiers. Gaps are intentional. In particular, rows 1..40
+# of the native tables are internal indices and cannot identify map cells.
+SB40_BURNABLE = frozenset([
+    *range(101, 110), *range(121, 125), *range(141, 150), *range(161, 166),
+    *range(181, 190), *range(201, 205)
+])
+SB40_NONBURNABLE = frozenset({14, 91, 92, 93, 98, 99})
 
 #--------------------------------------------------------------------------------
 # YAML loading and validation helpers
@@ -370,6 +381,35 @@ def resolved_clock(spec: dict[str, Any]) -> tuple[int, int]:
     return common // divisor, count // divisor
 
 
+def _validate_fuel(fuel: dict[str, Any], fire: dict[str, Any]) -> None:
+    """Require valid external codes and a compatible model for each map."""
+    categories = fuel["categories"]
+    if not isinstance(categories, list) or not categories:
+        raise ValueError("Fuel categories must be a nonempty list")
+    selection = (fire["fuel_opt"], fuel["family"])
+    if selection == (1, "Anderson13"):
+        allowed = range(1, 14)
+    elif selection == (2, "SB40"):
+        allowed = SB40_BURNABLE | SB40_NONBURNABLE
+        for name in ("fuelmc_g", "fuelmc_g_live", "fuelmc_g_woody"):
+            _require_number(fire, name, 0, "fire")
+    else:
+        raise ValueError("Unsupported fuel_opt and fuel family combination")
+    for code in [*categories, fuel["uniform_category"]]:
+        if type(code) is not int or code not in allowed:
+            raise ValueError(f"Invalid {fuel['family']} fuel category {code}")
+
+    if fuel["strip_axis"] == "diagonal":
+        shift = fuel.get("row_shift")
+        if type(shift) is not int or not 0 < shift < len(categories):
+            raise ValueError(
+                "Diagonal fuel strips need a positive row_shift smaller than the category count"
+            )
+    elif fuel["strip_axis"] != "south_north" or "row_shift" in fuel:
+        raise ValueError(
+            "Use south_north strips or diagonal strips with row_shift")
+
+
 def validate_spec(spec: dict[str, Any]) -> None:
     """Reject unsupported scientific combinations and misaligned schedules."""
     nml, inputs = spec["namelist"], spec["inputs"]
@@ -445,17 +485,7 @@ def validate_spec(spec: dict[str, Any]) -> None:
     if fire["ideal_opt"] == 1 and fire["fmoist_run"]:
         raise ValueError(
             "Idealized cases do not support the fuel-moisture model")
-    fuel = inputs["fuel"]
-    if fire["fuel_opt"] != 1 or fuel["family"] != "Anderson13":
-        raise ValueError("Only Anderson fuel_opt=1 is currently covered")
-    categories = fuel["categories"]
-    if (not isinstance(categories, list) or not categories or any(
-            type(v) is not int or not 1 <= v <= 13
-            for v in [*categories, fuel["uniform_category"]]) or
-            fuel["strip_axis"] != "south_north"):
-        raise ValueError(
-            "Anderson fuel categories must lie in 1..13; strips use south_north"
-        )
+    _validate_fuel(inputs["fuel"], fire)
     ignition = inputs["ignition"]
     if ignition["kind"] not in {"point", "line", "perimeter"}:
         raise ValueError("Unsupported ignition kind")
