@@ -29,7 +29,7 @@
 
       call Advance_fire_components (grid, config_flags)
 
-      call grid%Update_model_clock ()
+      call grid%Update_current_datetime ()
       call grid%datetime_now%Print_datetime ()
 
       if (DEBUG_LOCAL) call Print_message ('  Leaving Advance_state... ')

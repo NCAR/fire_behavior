@@ -47,7 +47,7 @@
       if (do_initialize .or. .not. this%is_restart_output_initialized) then
         this%restart_step_interval = -1
         if (config_flags%restart_interval > 0) then
-          this%restart_step_interval = this%clock%Step_at (int (config_flags%restart_interval, INT64), 'restart_interval')
+          this%restart_step_interval = this%clock%Get_step_at_time (int (config_flags%restart_interval, INT64), 'restart_interval')
         end if
         this%is_restart_output_initialized = .true.
       end if
@@ -463,10 +463,10 @@
       this%datetime_start = datetime_t (start_year, start_month, start_day, start_hour, start_minute, start_second)
       this%datetime_now = datetime_t (restart_year, restart_month, restart_day, restart_hour, restart_minute, restart_second)
 
-      datetime_check = this%clock%Datetime_at (this%datetime_start, int (this%itimestep, INT64))
+      datetime_check = this%clock%Get_datetime_at_step (this%datetime_start, int (this%itimestep, INT64))
       if (datetime_check /= this%datetime_now) call Stop_simulation ('Restart clock is inconsistent with itimestep and dt')
 
-      call this%Set_event_phase ()
+      call this%Set_event_schedule ()
 
       call Read_restart_field (file_restart, 'lfn', this%lfn)
       call Read_restart_field (file_restart, 'lfn_hist', this%lfn_hist)

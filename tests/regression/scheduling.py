@@ -26,7 +26,7 @@ from restart import timestamp
 REJECTIONS = {
     "unaligned_output": "Time intervals must be integer multiples of dt",
     "unaligned_end": "Final time must align with a fire timestep",
-    "forcing_gap": "Atmospheric record spacing differs from interval_atm",
+    "forcing_gap": "Required atmospheric record is missing at",
     "clock_mismatch": "Restart metadata mismatch: clock_steps",
     "partial_clock": "Incomplete restart clock metadata",
     "cadence_mismatch": "Restart metadata mismatch: interval_atm",
@@ -42,6 +42,8 @@ def check_schedule_limits(spec: dict[str,
                                      Any], directory: Path, command: list[str],
                           environment: dict[str, str]) -> dict[str, Any]:
     """Require specific rejections, then stop normally between event boundaries."""
+    from check_outputs import check_forcing_history, expected_output_names
+    from generate_inputs import generate_inputs
     from run_case import run_model
 
     checks = []
@@ -57,7 +59,9 @@ def check_schedule_limits(spec: dict[str,
             settings["end"] = timestamp(spec, 71)
         elif scenario == "forcing_gap":
             with netCDF4.Dataset(target / "wrf.nc", "a") as dataset:
-                dataset["Times"][1, :] = dataset["Times"][0, :]
+                # Keep the file strictly ordered, but move the required 18 s
+                # record to 19 s. A nearby timestamp cannot supply that update.
+                dataset["Times"][1, -1] = b"9"
         else:
             settings["start"] = timestamp(spec, 9)
             settings["namelist"]["time"]["restart"] = True
@@ -71,7 +75,7 @@ def check_schedule_limits(spec: dict[str,
                 elif scenario == "cadence_mismatch":
                     dataset.interval_atm = 27
                 else:
-                    # Only the copy loses P04 metadata, reproducing the PR #39
+                    # Only the copy loses clock metadata, reproducing the old
                     # scheduling schema while preserving all physical state.
                     for attribute in ("clock_seconds", "clock_steps",
                                       "interval_atm"):
@@ -89,6 +93,29 @@ def check_schedule_limits(spec: dict[str,
             "execution": result,
             "directory": str(target)
         })
+
+    # Sample the same 72 s forcing trajectory at 6 s while keeping the
+    # requested exchange at 18 s. Sequential reads would use the wrong T2
+    # and Q2 after the first update, even with the correct output inventory.
+    target = directory / "dense_forcing"
+    target.mkdir()
+    dense_inputs = copy.deepcopy(spec)
+    dense_inputs["namelist"]["atm"]["interval_atm"] = 6
+    generate_inputs(dense_inputs, target)
+    (target / "namelist.fire").write_text(render_namelist(spec))
+    result = run_model(command, target, environment,
+                       spec["execution"]["timeout_seconds"], "standalone")
+    inventory = {path.name for path in target.glob("fire_output_*.nc")}
+    history = {}
+    if inventory == set(expected_output_names(spec)):
+        history = check_forcing_history(target, spec)
+    checks.append({
+        "scenario": "dense_forcing",
+        "pass": not result["reasons"] and history.get("pass", False),
+        "forcing_history": history,
+        "execution": result,
+        "directory": str(target)
+    })
 
     target = directory / "end_between_events"
     target.mkdir()
@@ -124,7 +151,7 @@ def check_schedule_limits(spec: dict[str,
 def check_legacy_ideal(spec: dict[str,
                                   Any], directory: Path, command: list[str],
                        environment: dict[str, str]) -> dict[str, Any]:
-    """Read the known PR #39 idealized schema and retain original event phase."""
+    """Read the legacy idealized schema and retain original event phase."""
     from restart import compare_checkpoint, segment_names
     from run_case import run_model
 

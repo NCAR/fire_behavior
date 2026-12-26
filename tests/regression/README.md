@@ -57,8 +57,8 @@ The three cases are `circle`, `fuels`, and `terrain`. Terrain has `u10m` and
 `u3d` configurations, with both wind representations in its generated inputs.
 The `small` scale integrates for 60 s on a 72 × 72 fire grid at 100 m spacing
 with a 4 s timestep. Terrain also runs through NUOPC and ESMX with MPI and
-hybrid MPI/OpenMP. Fractional-step terrain configurations extend the complete
-PR matrix to 72 runs and 85 execution comparisons. The original 36 cases retain
+hybrid MPI/OpenMP. The rounded fractional timestep extends the complete
+PR matrix to 48 runs and 55 execution comparisons. The original 36 cases retain
 their approved-reference comparisons. See the
 [YAML configuration guide](doc/configuration.md) for exact namelist options,
 configuration names, and the `large` scale.
@@ -78,8 +78,8 @@ regression acceptance.
 The standalone and coupled pathways map 3D profiles horizontally before
 sampling winds at 6.096 m. Standalone bilinear interpolation uses double
 precision for weights and summation. The PR suite keeps `fire_upwinding=9`
-and checks the 60 s endpoint for reference cases. Fractional-step cases check
-every scheduled output through 60 or 72 s. Longer-run experiments remain
+and checks the 60 s endpoint for reference cases. The rounded timestep case checks
+every scheduled output through 72 s. Longer-run experiments remain
 separate diagnostics, documented in the
 [validation history](doc/validation.md), rather than additional PR-suite gates.
 
@@ -103,19 +103,19 @@ when its diagnostic and absence of output match the specified condition.
 
 ### PR checks
 
-The `pr` suite runs the original 36 reference cases and 36 fractional-step
-cases. It performs 85 execution-layout/cross-driver comparisons and retains
+The `pr` suite runs the original 36 reference cases and 12 fractional-step
+cases. It performs 55 execution-layout/cross-driver comparisons and retains
 all 36 approved-reference comparisons. The fractional cases use exact output
 inventories, forcing-record checks, and same-revision execution comparisons;
 they require no new stored baseline.
 
 | Build | Fortran unit checks | Python harness invocation | Model runs | Total CTests |
 | --- | ---: | ---: | ---: | ---: |
-| Serial | 88 | 1 | 7 | 96 |
-| OpenMP | 88 | 1 | 14 | 103 |
-| MPI | 89 | 1 | 34 | 124 |
-| Hybrid | 89 | 1 | 17 | 107 |
-| **Total** | **354** | **4** | **72** | **430** |
+| Serial | 89 | 1 | 5 | 95 |
+| OpenMP | 89 | 1 | 10 | 100 |
+| MPI | 90 | 1 | 22 | 113 |
+| Hybrid | 90 | 1 | 11 | 102 |
+| **Total** | **358** | **4** | **48** | **410** |
 
 Fortran checks cover timing, namelists, moisture initialization and validity,
 extinction, perimeter activation, tiling, interpolation, and numerical precision.
@@ -124,27 +124,29 @@ accumulation/reset.
 
 ### Restart checks
 
-The `restart` suite contains 30 case-level tests across five execution layouts,
-48 moisture-initialization unit invocations (12 per build), and four Python
-harness invocations: **82 CTests**. The unit and Python checks also run in `pr`.
+The `restart` suite contains 21 case-level tests, 48 moisture-initialization
+unit invocations (12 per build) and four Python harness invocations, for
+**73 CTests**. The unit and Python checks also run in `pr`.
 
-Within the 30 cases there are **200 model invocations**: 30 uninterrupted runs,
-95 chain segments, 30 moisture-loading probes, five idealized legacy-clock
-resumes, 35 rejected schedule/clock probes, and five runs ending between events.
-These probes retain separate diagnostics and reports.
+The 21 cases make **142 model invocations**. These include 21 uninterrupted
+runs, 68 chain segments, 30 moisture-loading probes, five idealized legacy-clock
+resumes, 14 rejected schedule or clock probes, two runs with extra atmospheric
+records and two runs ending between events. The probes retain separate
+diagnostics and reports.
 
-The cases check **680 checkpoint files** against the expected field inventory,
-finite state, REAL64 fuel storage, clock, perimeter state, and moisture lifecycle.
-The original 15 cases check 450 files. The 15 fractional cases add 230: each
-layout checks continuous and segmented sets of 8, 9, and 6 checkpoint files.
+The cases check **542 checkpoint files** against the expected field inventory,
+finite state, REAL64 fuel storage, clock, perimeter state and moisture lifecycle.
+The original 15 cases check 450 files across five layouts. Six fractional cases
+add 92 files. Each of the serial and hybrid layouts checks uninterrupted and
+segmented sets of 8, 9 and 6 checkpoints.
 Final fuel state must contain a signal that would be lost with REAL32 storage.
 Moisture bounds `(0,1)` describe these dry-forcing cases, not a general model bound.
 
-The **525 continuity file comparisons** check 185 output files and 340
+The **399 continuity file comparisons** check 128 output files and 271
 checkpoints. Five accepted moisture-legacy checkpoints and 40 idealized
-legacy-clock checkpoints add 45 comparisons, for **570 comparisons** overall.
+legacy-clock checkpoints add 45 comparisons, for **444 comparisons** overall.
 Checkpoint physical state is compared exactly; regular output retains its
-existing field policies. Independent execution-layout comparisons total 24.
+existing field policies. Independent execution-layout comparisons total 15.
 See [restart continuity](doc/restart.md) and [fractional event
 schedules](doc/scheduling.md) for the schedules and schema assumptions.
 

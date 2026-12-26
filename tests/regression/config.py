@@ -6,6 +6,7 @@ import copy
 import datetime as dt
 import math
 import struct
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +187,23 @@ def _validate_override(values: dict[str, Any], context: str) -> None:
                      f"{context}.inputs.{section}")
 
 
+#--------------------------------------------------------------------------------
+# Suite selection and validation
+#--------------------------------------------------------------------------------
+
+
+def _case_selections(
+        selection: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Allow disjoint configuration groups to use different execution layouts."""
+    for case, choices in selection["cases"].items():
+        # Keep the single mapping for cases that share one set of layouts.
+        groups = choices if isinstance(choices, list) else [choices]
+        if not groups:
+            raise ValueError(f"Empty selection for {case}")
+        for group in groups:
+            yield case, group
+
+
 def validate_document(document: dict[str, Any]) -> None:
     """Validate all named selections before CMake registers any experiments."""
     _expect_keys(
@@ -225,7 +243,8 @@ def validate_document(document: dict[str, Any]) -> None:
         _expect_keys(selection, {"scale", "cases"}, suite)
         if selection["scale"] not in document["scales"]:
             raise ValueError(f"Unknown scale in {suite}")
-        for case, choices in selection["cases"].items():
+        selected_configs = set()
+        for case, choices in _case_selections(selection):
             _expect_keys(choices, {"configurations", "executions"},
                          f"{suite}.{case}")
             if case not in document["cases"]:
@@ -233,12 +252,22 @@ def validate_document(document: dict[str, Any]) -> None:
             for key, available in (("configurations",
                                     document["cases"][case]["configurations"]),
                                    ("executions", document["executions"])):
-                selected = choices[key]
-                if not isinstance(selected, list) or not selected or len(
-                        set(selected)) != len(
-                            selected) or set(selected) - set(available):
+                selected = choices.get(key)
+                if not isinstance(selected, list) or not selected:
+                    raise ValueError(f"Expected {key} list in {suite}.{case}")
+                if not all(
+                        isinstance(name, str) and name in available
+                        for name in selected):
+                    raise ValueError(f"Unknown {key} in {suite}.{case}")
+                if len(set(selected)) != len(selected):
+                    raise ValueError(f"Repeated {key} in {suite}.{case}")
+            # Each configuration has one explicit execution list per suite.
+            # Catch overlaps before CTest registration merges identical names.
+            for name in choices["configurations"]:
+                if (case, name) in selected_configs:
                     raise ValueError(
-                        f"Unknown, empty, or repeated {key} in {suite}.{case}")
+                        f"Repeated configuration {name} in {suite}.{case}")
+                selected_configs.add((case, name))
 
 
 #--------------------------------------------------------------------------------
@@ -281,7 +310,7 @@ def registrations(document: dict[str, Any], variant: str,
     records = {}
     for suite, selection in document["suites"].items():
         scale = selection["scale"]
-        for case, choices in selection["cases"].items():
+        for case, choices in _case_selections(selection):
             for configuration in choices["configurations"]:
                 for execution in choices["executions"]:
                     layout = document["executions"][execution]

@@ -28,6 +28,7 @@
       integer :: ids, ide, jds, jde, kds, kde, ims, ime, jms, jme, kms, kme, its, ite, jts, jte, kts, kte
       real :: cen_lat, cen_lon, dx, dy, truelat1, truelat2, stand_lon
     contains
+      procedure, public :: Check_forcing_schedule
       procedure, public :: Destroy_phl => Destroy_geopotential_levels
       procedure, public :: Destroy_psfc => Destroy_surface_pressure
       procedure, public :: Destroy_rain => Destroy_rain
@@ -193,7 +194,7 @@
 
       write (ERROR_UNIT, *) 'Datetime not found in WRF file:'
       call datetime%Print_datetime ()
-      call Stop_simulation ('Required atmospheric record is missing; record skipping is not supported')
+      call Stop_simulation ('Required atmospheric record is missing')
 
     end function Get_datetime_index
 
@@ -687,23 +688,41 @@
 
     end subroutine Update_atm_state
 
-    subroutine Check_forcing_schedule (file_name, interval)
+    !#---------------
+    ! Verify the requested whole-second updates before advancement. Higher
+    ! frequency WRF records may fall between updates. Never interpolate or
+    ! substitute a neighboring record when an exchange time is absent.
+    subroutine Check_forcing_schedule (this, first_update, end_time, interval_atm)
+
       use, intrinsic :: iso_fortran_env, only : INT64
-      character (len = *), intent (in) :: file_name
-      integer, intent (in) :: interval
+
+      implicit none
+
+      class (wrfdata_t), intent (in) :: this
+      type (datetime_t), intent (in) :: first_update, end_time
+      integer, intent (in) :: interval_atm
+
       character (len = :), allocatable :: times(:)
       type (datetime_t) :: expected
       integer :: n
 
-      if (interval <= 0) call Stop_simulation ('interval_atm must be positive for atmospheric updates')
-      call Get_netcdf_var (file_name, 'Times', times)
-      do n = 2, size (times)
-        expected%datetime = times(n-1)
-        expected%fractional_seconds = 0.0
-        call expected%Add_seconds (int (interval, INT64))
-        if (expected%datetime /= times(n)) &
-            call Stop_simulation ('Atmospheric record spacing differs from interval_atm; record skipping is not supported')
-      end do
+      if (interval_atm <= 0) call Stop_simulation ('interval_atm must be positive for atmospheric updates')
+      if (end_time < first_update) return
+      call Get_netcdf_var (trim (this%file_name), 'Times', times)
+
+      expected = first_update
+      Loop_records: do n = 1, size (times)
+        ! WRF Times uses fixed-width Gregorian stamps, ordered chronologically.
+        if (n > 1) then
+          if (times(n) <= times(n-1)) call Stop_simulation ('Atmospheric record times must increase strictly')
+        end if
+        if (times(n) < expected%datetime) cycle Loop_records
+        if (times(n) > expected%datetime) exit Loop_records
+        if (end_time%Count_seconds_since (expected) < interval_atm) return
+        call expected%Add_seconds (int (interval_atm, INT64))
+      end do Loop_records
+      call Stop_simulation ('Required atmospheric record is missing at '//expected%datetime)
+
     end subroutine Check_forcing_schedule
 
     function Wrfdata_t_const (file_name, config_flags) result (return_value)
@@ -714,7 +733,9 @@
 
       character (len = *), intent (in) :: file_name
       type (namelist_t), intent (in) :: config_flags
+
       type (wrfdata_t) :: return_value
+      type (datetime_t) :: start_time, end_time
 
       logical, parameter :: DEBUG_LOCAL = .false.
       real, parameter :: DEFAULT_Z0 = 0.1, DEFAULT_ZSF = 0.0, DEFAULT_DZDXF = 0.0, DEFAULT_DZDYF = 0.0, &
@@ -728,7 +749,15 @@
 
       return_value%file_name = trim (file_name)
       call Is_netcdf_file_present (trim (file_name))
-      call Check_forcing_schedule (trim (file_name), config_flags%interval_atm)
+      ! Resumed forcing starts on the original schedule, which is known only
+      ! after reading the checkpoint. The split time need not be a WRF record.
+      if (.not. config_flags%restart) then
+        start_time = datetime_t (config_flags%start_year, config_flags%start_month, config_flags%start_day, &
+            config_flags%start_hour, config_flags%start_minute, config_flags%start_second)
+        end_time = datetime_t (config_flags%end_year, config_flags%end_month, config_flags%end_day, &
+            config_flags%end_hour, config_flags%end_minute, config_flags%end_second)
+        call return_value%Check_forcing_schedule (start_time, end_time, config_flags%interval_atm)
+      end if
 
         ! Init projection
       call Get_netcdf_att (trim (return_value%file_name), 'global', 'CEN_LAT', att_real32)

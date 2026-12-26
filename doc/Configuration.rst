@@ -99,7 +99,7 @@ coupled timing, restart, output, and tiling settings.
 ``interval_atm``: *integer* (Default: ``-1``)
    [Units: s]
    Time interval for incoming atmospheric data. In offline runs, set a positive
-   value matching the interval between atmospheric records in ``wrf.nc``. The
+   value with an exact record at each requested update in ``wrf.nc``. The
    default ``-1`` is an unset value; it does not detect the interval automatically.
    Standalone idealized runs do not read atmospheric data and ignore this option,
    so it may be left at its default. NUOPC runs require a positive atmospheric
@@ -527,7 +527,7 @@ timestamps use integer whole seconds and a subsecond remainder, so elapsed
 single-precision multiplication cannot stall output or drift across calendar
 boundaries. Physics retains the configured ``dt``; normalization corrects the
 schedule within the documented input-rounding allowance. The shared
-``grid%clock%Elapsed(itimestep)`` interface returns REAL64 scheduling seconds
+``grid%clock%Get_elapsed_seconds(itimestep)`` interface returns REAL64 scheduling seconds
 from the original origin. The moisture component computes its initialization
 and elapsed update time from the configured physics timestep.
 
@@ -546,8 +546,11 @@ stepping and unforced ideal runs may leave it unset. Supplied positive intervals
 are validated. NUOPC uses the exact rational fire clock for ESMF subcycling,
 accumulates ``1/atm_step_interval`` of each instantaneous flux, and resets before
 the first advance of the next exchange window. The file-driven component
-requires consecutive records spaced by ``interval_atm`` and an exact record at
-every requested update; missing records and implicit skipping are rejected.
+requires an exact record for each requested update. For example, a file
+with records every minute supports updates every five minutes. The reader
+uses the records at 0, 5, 10 minutes and so on, without interpolation.
+A missing update time stops initialization. A restart uses the saved forcing
+until the next update on the original schedule.
 
 Standalone stops at the validated final step without overshooting or taking a
 partial step. Its endpoint need not be an output, forcing, or restart event.

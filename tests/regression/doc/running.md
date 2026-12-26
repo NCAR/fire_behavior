@@ -54,8 +54,8 @@ per rank, use at least 16 allocated CPUs and a separate build directory:
     --prefix="$PWD/install/hybrid-strict"
 ```
 
-This selects 17 model runs: seven standalone cases and ten coupled terrain
-cases. The complete four-build PR matrix has 72 runs and 85 cross-execution
+This selects five standalone cases and six coupled terrain cases for a total
+of 11 runs. The complete four-build PR matrix has 48 runs and 55 cross-execution
 comparisons. The shared `github-pr` reference retains the original 36 names;
 the additional fractional-step cases have no stored reference.
 
@@ -140,7 +140,7 @@ The suite options are defined in [regression.py](../regression.py):
 | Option | Tests selected |
 |---|---|
 | `quick` | Default. Unit tests plus the four default case/configuration combinations in serial, and both terrain wind configurations with `omp4`, `mpi4`, or `hybrid4`, where supported. |
-| `pr` | Unit tests, the four default case/configuration combinations, and three fractional-step terrain configurations across `serial`, `omp1`, `omp4`, `mpi1`, `mpi4`, and `hybrid4`, where supported. |
+| `pr` | Unit tests, the four default case/configuration combinations, and the rounded fractional-step terrain configuration across `serial`, `omp1`, `omp4`, `mpi1`, `mpi4`, and `hybrid4`, where supported. |
 | `full` | Unit tests plus the larger experiments: 320 × 320 grids, 3600 s integrations, both method pairs `(9,4)` and `(2,4)`, and the additional `mpi8` execution. Requires `CFBM_FULL_TESTS=ON`. |
 | `unit` | Unit Fortran tests and the Python harness tests. No generated fire-case integrations. |
 | `restart` | Moisture initialization unit checks, Python harness checks, and standalone continuous/restarted cases in serial, OpenMP, MPI, and hybrid layouts. Includes fractional restart phase, legacy clock metadata, and schedule rejection checks. See [restart continuity](restart.md) and [event schedules](scheduling.md). |
@@ -219,7 +219,7 @@ namelist_broadcast_mpi
 Here `*_unit` describes a naming pattern, not a literal selector. Copy the
 complete name from the CTest listing when using `--test`. `regression_python`
 tests **the Python regression harness**: input generation, configuration, output
-checks, comparisons, and reporting. Core coverage contains **47 Python tests**
+checks, comparisons, and reporting. Core coverage contains **48 Python tests**
 across two files and does not launch the Fortran model.
 
 | Area | What it checks |
@@ -235,7 +235,7 @@ across two files and does not launch the Fortran model.
 | Restart chains | Checks checkpoint precision, state and metadata validity, segment schedules, and preservation of forcing across segments. |
 
 The implementation is in
-[python_harness_test.py](../tests/python_harness_test.py) (30 core tests) and
+[python_harness_test.py](../tests/python_harness_test.py) (31 core tests) and
 [generator_comparator_test.py](../tests/generator_comparator_test.py) (17
 tests).
 
@@ -349,7 +349,7 @@ it, then resubmit. Avoid concurrent submissions of the same commit/date.
 
 The job clones the local repository, checks out the revision present when the
 job starts, loads `env/derecho/gnu-12.2.0`, and builds four Strict configurations.
-It runs `pr`: unit checks, 72 model runs, 85 cross-execution comparisons, and
+The `pr` suite includes unit checks, 48 model runs, 55 cross-execution comparisons and
 36 comparisons against the approved `github-pr` baseline. The environment uses
 GNU 12.2, Cray MPICH 8.1.25, NetCDF 4.9.2, ESMF 8.5.0, and shared NPL Python.
 The build loop calls `compile.sh` once per configuration; each call builds only

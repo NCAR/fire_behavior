@@ -9,7 +9,6 @@
     use ros_mod, only : ROS_WRFFIRE
     use fmc_mod, only : FMC_WRFFIRE
     use emis_mod, only : EMIS_WRFFIRE
-    use fire_clock_mod, only : fire_clock_t
     use stderrout_mod, only : Stop_simulation, Print_message
     use mpi_mod, only : Convert_mpi_comm_to_f08
 
@@ -169,8 +168,6 @@
     contains
       procedure, public :: Broadcast_nml => Broadcast_nml
       procedure, public :: Check_nml => Check_nml
-      procedure, public :: Check_time_intervals => Check_time_intervals
-      procedure, public :: Get_fire_clock
       procedure, public :: Initialization => Init_namelist
       procedure, public :: Init_devel_block => Init_devel_block
       procedure, public :: Init_fire_block => Init_fire_block
@@ -384,7 +381,7 @@
 
     end subroutine Broadcast_nml
 
-    subroutine Check_nml (this, require_atm_interval)
+    subroutine Check_nml (this)
 
       use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
       use, intrinsic :: iso_fortran_env, only : real64
@@ -392,7 +389,7 @@
       implicit none
 
       class (namelist_t), intent (in) :: this
-      logical, intent (in), optional :: require_atm_interval
+
       real (real64) :: ratio, tolerance
 
 
@@ -408,7 +405,10 @@
       if (this%fire_num_ignitions > FIRE_MAX_IGNITIONS_IN_NAMELIST) &
           call Stop_simulation ('fire_num_ignitions exceeds FIRE_MAX_IGNITIONS_IN_NAMELIST')
 
-      call this%Check_time_intervals (require_atm_interval)
+      ! The perimeter check below divides by dt. State initialization resolves
+      ! the event cadence after the caller has supplied all active intervals.
+      if (.not. ieee_is_finite (this%dt)) call Stop_simulation ('dt must be finite and positive')
+      if (this%dt <= 0.0) call Stop_simulation ('dt must be finite and positive')
 
       if (this%fire_is_real_perim) then
         if (.not. ieee_is_finite (this%fire_ignition_start_time1)) &
@@ -421,41 +421,7 @@
             call Stop_simulation ('perimeter ignition time must align with a fire timestep')
       end if
 
-      if (this%restart_interval /= -1 .and. this%restart_interval <= 0) &
-          call Stop_simulation ('restart_interval must be positive or -1')
-
     end subroutine Check_nml
-
-    subroutine Check_time_intervals (this, require_atm_interval)
-
-      implicit none
-
-      class (namelist_t), intent (in) :: this
-      logical, intent (in), optional :: require_atm_interval
-      type (fire_clock_t) :: clock
-      logical :: check_atm
-
-      ! The atmospheric component reads only time/atm, without ignition settings.
-      check_atm = this%interval_atm > 0
-      if (present (require_atm_interval)) check_atm = check_atm .or. require_atm_interval
-      if (check_atm .and. this%interval_atm <= 0) &
-          call Stop_simulation ('interval_atm must be positive for atmospheric updates')
-      if (this%interval_atm /= -1 .and. this%interval_atm <= 0) &
-          call Stop_simulation ('interval_atm must be positive or -1')
-      if (this%interval_output /= -1 .and. this%interval_output <= 0) &
-          call Stop_simulation ('interval_output must be positive or -1')
-      if (this%restart_interval /= -1 .and. this%restart_interval <= 0) &
-          call Stop_simulation ('restart_interval must be positive or -1')
-      clock = this%Get_fire_clock ()
-
-    end subroutine Check_time_intervals
-
-    function Get_fire_clock (this) result (clock)
-      class (namelist_t), intent (in) :: this
-      type (fire_clock_t) :: clock
-
-      call clock%Init (this%dt, [this%interval_output, this%interval_atm, this%restart_interval])
-    end function Get_fire_clock
 
     subroutine Init_atm_block (this, file_name)
 

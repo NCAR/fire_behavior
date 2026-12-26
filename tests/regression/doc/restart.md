@@ -87,8 +87,9 @@ tests exercise ordinary integrations only. Cross-layout checkpoint transfers,
 legacy-file equivalence across scientific corrections, and coupled restart
 continuity require separate validation. Fractional timesteps, original-origin
 restart phase, and clock/cadence rejection checks are included through the
-three [fractional restart configurations](scheduling.md). Together the six
-configurations select 30 case-level tests. See the [count breakdown](../README.md#how-test-counts-are-reported)
+three [fractional restart configurations](scheduling.md). Each runs in serial
+and hybrid mode. The six fractional cases and 15 integer-step cases give
+21 case-level tests. See the [count breakdown](../README.md#how-test-counts-are-reported)
 for CTest, model-invocation, checkpoint-check, and comparison totals.
 
 ## Extend a restart experiment

@@ -105,7 +105,9 @@ module fire_behavior_nuopc
 
   !-----------------------------------------------------------------------------
 
-  subroutine Advertise(model, rc)
+  subroutine Advertise (model, rc)
+
+    implicit none
 
     type(ESMF_GridComp)  :: model
     integer, intent(out) :: rc
@@ -156,7 +158,8 @@ module fire_behavior_nuopc
 
     ! Init_namelist checked the fire settings. NUOPC additionally requires
     ! interval_atm for exchange and flux accumulation.
-    call config_flags%Check_time_intervals (require_atm_interval = .true.)
+    if (config_flags%interval_atm <= 0) &
+        call Stop_simulation ('interval_atm must be positive for atmospheric updates')
     call Init_fire_state (grid, config_flags)
     if (mod (grid%final_step, grid%atm_step_interval) /= 0) &
         call Stop_simulation ('NUOPC final time must align with the atmospheric exchange interval')
@@ -317,7 +320,7 @@ module fire_behavior_nuopc
 
     if (DEBUG_LOCAL .or. DEBUG_ALL) call Print_message ('Leaving Advertise fire...')
 
-  end subroutine
+  end subroutine Advertise
 
   !-----------------------------------------------------------------------------
 
@@ -821,7 +824,7 @@ module fire_behavior_nuopc
 
   end subroutine
 
-  subroutine SetClock(model, rc)
+  subroutine SetClock (model, rc)
 
     implicit none
 
@@ -867,9 +870,11 @@ module fire_behavior_nuopc
 
     if (DEBUG_LOCAL .or. DEBUG_ALL) call Print_message ('Leaving SetClock fire...')
 
-  end subroutine
+  end subroutine SetClock
 
-  subroutine Advance(model, rc)
+  subroutine Advance (model, rc)
+
+    implicit none
 
     type(ESMF_GridComp)  :: model
     integer, intent(out) :: rc
@@ -998,7 +1003,7 @@ module fire_behavior_nuopc
 
     if (grid%datetime_now == grid%datetime_start) call grid%Save_state ()
 
-    If_reset_fluxes: if (grid%Atm_event_due ()) then
+    If_reset_fluxes: if (grid%Check_and_advance_atm_event ()) then
 
       call grid%datetime_now%Print_datetime ()
 
@@ -1048,7 +1053,7 @@ module fire_behavior_nuopc
 
     deallocate(grnhfx_kinematic, grnqfx_kinematic, smoke)
 
-    call grid%Handle_output (config_flags)
+    call grid%Handle_output ()
 
     call ESMF_ClockPrint(clock, options="currTime", &
       preString="------>Advancing Fire model from: ", unit=msgString, rc=rc)
@@ -1076,7 +1081,7 @@ module fire_behavior_nuopc
 
     if (DEBUG_LOCAL .or. DEBUG_ALL)  call Print_message ('Leaving Advance fire...')
 
-  end subroutine
+  end subroutine Advance
 
   subroutine Check_fire_grid_cells (fire_grid)
 

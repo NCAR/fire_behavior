@@ -17,13 +17,18 @@ at time zero, and moisture updates every fire step.
 | rounded | 0.222222 | 2/9 | 72 | 12 | 18 | 8 | 8, 24 |
 | nested | 0.277777777777778 | 5/18 | 60 | 15 | 20 | 10 | 10, 30 |
 
-The `pr` suite runs each `schedule_*` configuration continuously through
-standalone, NUOPC, and ESMX where supported, using its normal `serial`, `omp1`,
-`omp4`, `mpi1`, `mpi4`, and `hybrid4` layouts. This adds 36 model runs to the
-36 existing reference cases. The `restart` suite runs the three matching
-`schedule_*_restart` configurations on `serial`, `omp4`, `mpi1`, `mpi4`, and
-`hybrid4`, adding 15 case-level tests. A coupled continuous run does not
-establish coupled restart continuity.
+The `pr` suite uses `schedule_rounded` to exercise normalization of the
+six-digit timestep during standalone and coupled integration. Its 12 runs
+include six standalone layouts (`serial`, `omp1`, `omp4`, `mpi1`, `mpi4`,
+`hybrid4`) and three layouts each for NUOPC and ESMX (`mpi1`, `mpi4`,
+`hybrid4`). The 36 existing reference runs retain their original coverage.
+
+The `restart` suite exercises all three fractional schedules in standalone
+`serial` and `hybrid4` runs. Each case compares an uninterrupted run with a
+three-segment chain. The hybrid run uses four MPI ranks and four OpenMP
+threads per rank. Integer-step cases retain all five standalone restart
+layouts. These tests establish restart continuity only for the standalone
+driver.
 
 The existing `circle/restart_prescribed` configuration also checks legacy
 idealized checkpoints without `clock_seconds`, `clock_steps`, and `interval_atm`.
@@ -32,8 +37,11 @@ This tests whether the original clock can be reconstructed from the remaining
 metadata, not equivalence across a scientific correction.
 
 Each `schedule_03_restart` case additionally runs seven expected startup
-rejections and one valid run ending between events. Across five layouts this
-gives 35 rejection probes and five endpoint checks. Rejections must produce
+rejections and two valid runs. Across the two layouts this gives 14 rejection
+probes, two checks of more frequent input records and two endpoint checks.
+The dense files contain 6 s records for an 18 s refresh. Temperature and
+humidity at every output must match the requested record for the completed
+interval. Rejections must produce
 their specific diagnostic before writing history: unaligned output/end times,
 forcing-record gaps, incompatible or incomplete clock/cadence metadata, and
 legacy forcing state whose cadence cannot be established. The valid 69 s

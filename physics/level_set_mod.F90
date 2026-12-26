@@ -417,7 +417,7 @@
 #endif
 
       if (detection_sum > 0.0) then
-        call grid%Update_model_clock ()
+        call grid%Update_current_datetime ()
         call grid%Save_state ()
 
         write (msg, '(a, i6, a, i6, a, i6, a)') 'Isolated negative LFN cluster (size', int (global_size_value), ') near (i=', &

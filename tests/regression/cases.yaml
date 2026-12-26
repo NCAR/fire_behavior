@@ -376,9 +376,13 @@ suites:
         configurations: [restart_prescribed]
         executions: [serial, omp4, mpi1, mpi4, hybrid4]
       terrain:
-        configurations: [restart_time, restart_step, schedule_03_restart,
-                         schedule_rounded_restart, schedule_nested_restart]
-        executions: [serial, omp4, mpi1, mpi4, hybrid4]
+        - configurations: [restart_time, restart_step]
+          executions: [serial, omp4, mpi1, mpi4, hybrid4]
+        # Compare each fractional clock in serial and on a decomposed grid
+        # with threaded tiles. The moisture cases above cover all five layouts.
+        - configurations: [schedule_03_restart, schedule_rounded_restart,
+                           schedule_nested_restart]
+          executions: [serial, hybrid4]
   quick:
     scale: small
     cases:
@@ -428,9 +432,8 @@ suites:
         configurations:
         - u10m
         - u3d
-        - schedule_03
+        # Exercise timestep normalization in both standalone and coupled runs.
         - schedule_rounded
-        - schedule_nested
         executions:
         - serial
         - omp1

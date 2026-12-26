@@ -261,26 +261,38 @@ class PythonHarnessTests(unittest.TestCase):
             drivers = ["standalone", "nuopc", "esmx"
                       ] if build in ("mpi", "hybrid") else ["standalone"]
             records.extend(registrations(self.document, build, drivers))
-        for suite, count in (("quick", 18), ("pr", 72), ("full", 88)):
+        for suite, count in (("quick", 18), ("pr", 48), ("full", 88)):
             selected = [r for r in records if suite in r["labels"]]
             self.assertEqual(len(selected), count)
             self.assertEqual({r["case"] for r in selected},
                              {"circle", "fuels", "terrain"})
-        # CI's existing selections must include all three fractional clocks.
-        # Continuous coupled runs belong to pr; checkpoint chains belong to
-        # restart and must not imply support for coupled restart execution.
+        # The rounded input must exercise both ESMF drivers. Each fractional
+        # restart must also run on a decomposed grid with threaded tiles.
         self.assertNotIn("scheduling", self.document["suites"])
-        fractional = [
-            r for r in records if r["configuration"].startswith("schedule_")
-        ]
-        self.assertEqual(len(fractional), 51)
-        for record in fractional:
-            if record["configuration"].endswith("_restart"):
-                self.assertEqual(record["labels"], ["restart"])
-                self.assertEqual(record["driver"], "standalone")
-            else:
-                self.assertEqual(record["labels"], ["pr"])
-        self.assertEqual(sum("restart" in r["labels"] for r in records), 30)
+        layouts = {"serial", "omp4", "mpi1", "mpi4", "hybrid4"}
+        continuous = {("standalone", layout) for layout in layouts | {"omp1"}}
+        continuous.update((driver, layout)
+                          for driver in ("nuopc", "esmx")
+                          for layout in ("mpi1", "mpi4", "hybrid4"))
+        self.assertEqual(
+            {(r["driver"], r["execution"])
+             for r in records
+             if "pr" in r["labels"] and r["configuration"] == "schedule_rounded"
+            }, continuous)
+        expected = {(config, layout)
+                    for config in ("restart_prescribed", "restart_time",
+                                   "restart_step")
+                    for layout in layouts}
+        expected.update((f"schedule_{clock}_restart", layout)
+                        for clock in ("03", "rounded", "nested")
+                        for layout in ("serial", "hybrid4"))
+        restarts = [r for r in records if "restart" in r["labels"]]
+        self.assertEqual(len(restarts), 21)
+        self.assertEqual(
+            {(r["configuration"], r["execution"]) for r in restarts}, expected)
+        for record in restarts:
+            self.assertEqual(record["labels"], ["restart"])
+            self.assertEqual(record["driver"], "standalone")
         args = SimpleNamespace(test=None,
                                suite="pr",
                                case="terrain",
@@ -310,6 +322,16 @@ class PythonHarnessTests(unittest.TestCase):
             }]
         }]
         self.assertEqual(select_tests(tests, args), [2])
+
+    def test_invalid_execution_groups_are_rejected(self) -> None:
+        """Reject empty, overlapping or misspelled groups before selecting a build."""
+        cases = self.document["suites"]["restart"]["cases"]
+        first, second = cases["terrain"]
+        for invalid in ([], [first, first], [first, {}],
+                        [first, dict(second, executions=["typo"])]):
+            with self.subTest(groups=invalid), self.assertRaises(ValueError):
+                cases["terrain"] = invalid
+                registrations(self.document, "serial", ["standalone"])
 
     def test_invalid_configuration_and_option_types_are_rejected(self) -> None:
         """Fail on bad suite selections and exact-option misspellings or types."""
@@ -442,13 +464,12 @@ class PythonHarnessTests(unittest.TestCase):
     #------------------------------------------------------------------------
 
     def test_restart_registration_and_phase(self) -> None:
-        """Select integer/fractional restart chains and retain original output phase."""
+        """Keep integer-step MPI restart chains and their original output phase."""
         records = registrations(self.document, "mpi",
                                 ["standalone", "nuopc", "esmx"])
         selected = [r for r in records if "restart" in r["labels"]]
-        # Six restart configurations each run with one and four MPI ranks;
-        # NUOPC/ESMX continuous tests must not acquire restart labels.
-        self.assertEqual(len(selected), 12)
+        # The three integer-step cases retain both one and four MPI ranks.
+        self.assertEqual(len(selected), 6)
         self.assertEqual({r["driver"] for r in selected}, {"standalone"})
         self.assertTrue(all("pr" not in r["labels"] for r in selected))
         spec = resolve_spec(self.document,
