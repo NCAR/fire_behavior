@@ -13,9 +13,7 @@
 
     type, abstract :: fuel_t
        integer :: n_fuel_cat, no_fuel_cat
-        ! total fuel loading kg/m2
-        ! fgi: initial total mass of surface fuel [kg/m2]
-        !     ranges from ~5 (fast burnup) to 1000 ( ~40% decr over 10 min) ????
+        ! Initial oven-dry surface fuel load [kg m-2]
       real, dimension(:), allocatable :: fgi
         ! fueldepthm: fuel depth [m]  (in feet in Anderson 1982)
       real, dimension(:), allocatable :: fueldepthm

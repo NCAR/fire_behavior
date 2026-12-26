@@ -183,7 +183,9 @@ contains
     damping = 0.0_REAL64
     if (m < fuels%fuelmce(k)) damping = 1.0 - 2.59 * ratio + 5.11 * ratio**2 - 3.52 * ratio**3
     sigma = fuels%savr(k)
-    load = real(fuels%fgi(k), REAL64) / (1.0_REAL64 + m) * 0.3048_REAL64**2 * 2.205_REAL64
+    ! Convert the tabulated dry load from kg m-2 to lb ft-2. Moisture affects
+    ! damping and preignition heat but cannot change the dry packing ratio.
+    load = real(fuels%fgi(k), REAL64) * 0.3048_REAL64**2 * 2.205_REAL64
     depth = real(fuels%fueldepthm(k), REAL64) / 0.3048_REAL64
     packing = load / (depth * fuels%fueldens(k))
     optimum = 3.348_REAL64 * sigma**(-0.8189_REAL64)

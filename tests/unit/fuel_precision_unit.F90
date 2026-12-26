@@ -3,11 +3,13 @@ program fuel_precision_unit
   ! Evaluate a uniformly burning cell against analytical exponential decay.
   ! Check that double-precision storage preserves small consumption increments,
   ! that accumulated consumption matches the loss of remaining fuel, and that
-  ! an unignited cell consumes no fuel.
+  ! an unignited cell consumes no fuel. Then hold consumption fixed to
+  ! isolate the moisture dependence of sensible and latent heat release.
 
   use, intrinsic :: iso_fortran_env, only : REAL64
   use state_mod, only : state_fire_t
   use level_set_mod, only : Calc_fuel_left
+  use fire_physics_mod, only : Calc_fire_fluxes
 #ifdef DM_PARALLEL
   use mpi
 #endif
@@ -60,6 +62,31 @@ program fuel_precision_unit
       grid%fuel_frac,fire_area,grid%fuel_frac_burnt_dt)
   if (grid%fuel_frac(3,3) /= 1.0_REAL64 .or. grid%fuel_frac_burnt_dt(3,3) /= 0.0_REAL64) &
       error stop 'unignited cell consumed fuel'
+
+  !-------------------------------------------------------------------------------
+  ! Two cells each consume 0.25 kg dry fuel per square metre over 2 s.
+  ! Both release 0.125 * 17.433 MJ m-2 s-1 of sensible heat. Combustion
+  ! supplies 0.56 kg water per kg dry fuel, with another 0.10 kg from the
+  ! moist cell. At 2.5 MJ per kg water the latent fluxes differ by 31250 W m-2.
+  ! A third cell has zero loading and must release no heat.
+  !-------------------------------------------------------------------------------
+  Check_dry_mass: block
+    real :: load(3,1), sensible(3,1), latent(3,1)
+    real(REAL64) :: consumed_fraction(3,1)
+    real, parameter :: expected_latent(2) = [175000.0, 206250.0]
+
+    allocate (grid%fmc_g(3,1))
+    grid%fmc_g(:,1) = [0.0, 0.10, 0.10]
+    load(:,1) = [1.0, 1.0, 0.0]
+    consumed_fraction = 0.25_REAL64
+    call Calc_fire_fluxes (2.0, grid, 1,3,1,1, 1,3,1,1, 1,3,1,1, load, consumed_fraction, sensible, latent)
+
+    if (any(sensible(1:2,1) /= 2179125.0)) error stop 'sensible heat differs at fixed dry consumption'
+    ! Allow rounding in the default-real sum of the two water contributions.
+    if (.not. all(abs(latent(1:2,1) - expected_latent) <= 2.0 * spacing(expected_latent))) &
+        error stop 'latent heat differs from fuel and combustion water release'
+    if (sensible(3,1) /= 0.0 .or. latent(3,1) /= 0.0) error stop 'zero fuel load released heat'
+  end block Check_dry_mass
 
   print *, 'fuel precision checks passed'
 #ifdef DM_PARALLEL

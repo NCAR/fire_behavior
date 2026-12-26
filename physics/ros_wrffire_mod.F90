@@ -123,7 +123,7 @@
 
 
       real ::  fuelload, fueldepth, rtemp1, rtemp2, qig, epsilon, rhob, wn, betaop, e, c, &
-          xifr, etas, etam, a, gammax, gamma, ratio, ir, fuelloadm, bmst
+          xifr, etas, etam, a, gammax, gamma, ratio, ir, fuelloadm
       integer:: i, j, k, kk
       character (len = 128) :: msg
 
@@ -143,9 +143,8 @@
             this%ischap(i, j) = fuels%ichap(k)
               ! Settings of fire spread parameters from Rothermel
               ! No need to recalculate if FMC does not change
-            bmst = fmc_g(i, j) / (1.0 + fmc_g(i, j))
-              !  fuelload without moisture
-            fuelloadm = (1.0 - bmst) * fuels%fgi(k)
+            ! Anderson loading is already expressed as oven-dry mass [kg m-2].
+            fuelloadm = fuels%fgi(k)
             fuelload = fuelloadm * (0.3048) ** 2 * 2.205 ! to lb/ft^2
             fueldepth = fuels%fueldepthm(k) / 0.3048 ! to ft
               ! packing ratio
