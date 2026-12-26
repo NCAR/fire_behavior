@@ -79,13 +79,6 @@ function(add_cfbm_test record)
       list(APPEND _arguments "--launcher-post-arg=${_flag}")
     endforeach()
   endif()
-  if(CFBM_REFERENCE AND NOT _configuration MATCHES "^schedule_")
-    list(APPEND _arguments --reference "${CFBM_REFERENCE}")
-  endif()
-  add_test(NAME ${_name} COMMAND "${Python3_EXECUTABLE}" -B "${_runner}" case
-    --case ${_case} --scale ${_scale} --configuration ${_configuration}
-    --driver ${_driver} --execution ${_execution} --executable "${_exe}"
-    --run-root "${CFBM_RUN_ROOT}" ${_arguments})
   set(_labels "regression;case:${_case};driver:${_driver};execution:${_execution};configuration:${_configuration};scale:${_scale}")
   string(JSON _count LENGTH "${record}" labels)
   math(EXPR _last "${_count} - 1")
@@ -93,6 +86,15 @@ function(add_cfbm_test record)
     string(JSON _label GET "${record}" labels ${_index})
     list(APPEND _labels "${_label}")
   endforeach()
+  # Continuous runs include the rounded timestep. Restart cases compare
+  # uninterrupted and segmented runs from the same build and need no archive.
+  if(CFBM_REFERENCE AND NOT "restart" IN_LIST _labels)
+    list(APPEND _arguments --reference "${CFBM_REFERENCE}")
+  endif()
+  add_test(NAME ${_name} COMMAND "${Python3_EXECUTABLE}" -B "${_runner}" case
+    --case ${_case} --scale ${_scale} --configuration ${_configuration}
+    --driver ${_driver} --execution ${_execution} --executable "${_exe}"
+    --run-root "${CFBM_RUN_ROOT}" ${_arguments})
   set_tests_properties(${_name} PROPERTIES LABELS "${_labels}"
     PROCESSORS ${_processors} TIMEOUT 2400)
 endfunction()

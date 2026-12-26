@@ -54,7 +54,7 @@ flowchart TD
 ```
 
 The complete PR matrix has 39 model runs, 42 cross-execution comparisons and
-36 approved-baseline comparisons, plus unit tests.
+39 approved-baseline comparisons, plus unit tests.
 `compile.sh --openmp-on --esmx --test-suite=pr` builds the hybrid configuration
 and runs four standalone, two NUOPC and two ESMX integrations. `--esmx` enables both coupled drivers while retaining standalone.
 
