@@ -206,13 +206,19 @@ def check_moisture_restart_loading(spec: dict[str, Any], directory: Path,
     from run_case import run_model
 
     fire = spec["namelist"]["fire"]
-    if spec["identity"]["configuration"] not in ("restart_time",
-                                                 "restart_step"):
+    configuration = spec["identity"]["configuration"]
+    if configuration not in ("restart_time", "restart_step", "sb40_restart"):
         return []
-    # These schema probes resume after initialization and before the first
-    # time-based update. No atmospheric refresh can hide a damaged history.
+    # The native case resumes between updates. A finite incorrect mean can
+    # reach heat release before the class model runs again. Only the saved
+    # mean changes, leaving the class fields and update schedule intact.
+    step = spec["namelist"]["time"]["dt"]
+    begin = step
     probes = {"legacy": None}
-    if fire["fmoist_freq"]:
+    if configuration == "sb40_restart":
+        begin = spec["restart_splits"][0]
+        probes = {"mean": "Restart SB40 moisture mismatch"}
+    elif fire["fmoist_freq"]:
         probes[
             "legacy"] = "Legacy restart cannot establish moisture initialization"
     else:
@@ -227,8 +233,7 @@ def check_moisture_restart_loading(spec: dict[str, Any], directory: Path,
                 "Restart moisture forcing history is unavailable or invalid"
         })
     records = []
-    begin = spec["namelist"]["time"]["dt"]
-    end = 2 * begin
+    end = begin + step
     incoming = f"fire_restart_{timestamp(spec, begin)}.nc"
     for probe, diagnostic in probes.items():
         target = directory / f"loading-{probe}"
@@ -236,7 +241,12 @@ def check_moisture_restart_loading(spec: dict[str, Any], directory: Path,
         for name in ("wrf.nc", "geo_em.d01.nc", incoming):
             shutil.copy2(directory / name, target / name)
         with netCDF4.Dataset(target / incoming, "a") as dataset:
-            if probe == "legacy":
+            if probe == "mean":
+                # TU1 has both live classes and partial curing. Corrupt one
+                # owned point so a parallel run also checks rank-local damage.
+                y, x = np.argwhere(dataset["nfuel_cat"][:] == 161)[0]
+                dataset["fmc_g"][y, x] += 0.01
+            elif probe == "legacy":
                 for name in ("fmc_initialized", "fmc_initialization_time",
                              "fmoist_run", "fmoist_freq", "fmoist_dt"):
                     dataset.delncattr(name)

@@ -204,8 +204,8 @@
         ifte = grid%i_end(ij)
         jfts = grid%j_start(ij)
         jfte = grid%j_end(ij)
-        call Calc_fire_fluxes (grid%dt, grid, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
-            ifts, ifte, jfts, jfte, grid%fuel_load_g, grid%fuel_frac_burnt_dt, grid%fgrnhfx, grid%fgrnqfx)
+        call Calc_fire_fluxes (grid%dt, grid%fuels, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+            grid%fuel_index, grid%fmc_g, grid%fuel_load_g, grid%fuel_frac_burnt_dt, grid%fgrnhfx, grid%fgrnqfx)
       end do
       !$OMP END PARALLEL DO
 

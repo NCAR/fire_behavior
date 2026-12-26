@@ -152,7 +152,7 @@ program sb40_unit
   ! all fuel groups so both herbaceous and woody initialization affect results.
   call ros%Init (0,47,0,3,fuelmc_g_live=0.65,fuelmc_g_woody=1.10,fuelmc_g=0.05)
   aggregate = 9.0
-  call ros%Set_params (0,47,0,3,1,46,1,2,fuels,indices,aggregate)
+  call ros%Set_prescribed_params (0,47,0,3,1,46,1,2,fuels,indices,aggregate)
   mc = [0.05,0.05,0.05,0.05,0.65,1.10]
   do k = 1, 40
     call Calc_sb40_parameters (fuels,k,mc,beta,b,wind,r0,iboros)
@@ -161,11 +161,13 @@ program sb40_unit
   end do
   ! Once class state is available, its values must supersede the prescribed
   ! controls, including distinct moisture for each dead size class.
-  call ros%Set_params (0,47,0,3,1,46,1,2,fuels,indices,aggregate,fmc%fmc_gc)
+  call ros%Set_evolving_params (0,47,0,3,1,46,1,2,fuels,indices,aggregate,fmc%fmc_gc)
   mc = [0.06,0.07,0.08,0.08,0.75,0.90]
   call Calc_sb40_parameters (fuels,10,mc,beta,b,wind,r0,iboros)
   call Check (ros%r_0(10,1),r0,'ROS uses component moisture')
   call Check_moisture_slots ()
+  call Check_anderson_map ()
+  call Check_extinction ()
   call Heat_check ()
   print *, 'SB40 unit checks passed'
 #ifdef DM_PARALLEL
@@ -189,14 +191,14 @@ contains
     ! other class has a nonzero share of the heat sink at partial curing.
     aggregate = -1.0
     fmc%fmc_gc(TU1, :, 1) = INITIAL
-    call ros%Set_params (0, 47, 0, 3, TU1, TU1, 1, 1, fuels, indices, aggregate, fmc%fmc_gc)
+    call ros%Set_evolving_params (0, 47, 0, 3, TU1, TU1, 1, 1, fuels, indices, aggregate, fmc%fmc_gc)
     spread_initial = ros%r_0(TU1, 1)
     do slot = 1, 6
       water = INITIAL
       water(slot) = water(slot) + 0.02
       fmc%fmc_gc(TU1, :, 1) = water
       call fmc%Average_moisture_classes (0, 47, 0, 3, TU1, TU1, 1, 1, indices, aggregate, fuels)
-      call ros%Set_params (0, 47, 0, 3, TU1, TU1, 1, 1, fuels, indices, aggregate, fmc%fmc_gc)
+      call ros%Set_evolving_params (0, 47, 0, 3, TU1, TU1, 1, 1, fuels, indices, aggregate, fmc%fmc_gc)
       cured = 0.20 * (1.20 - water(5))/0.90
       expected = ((0.20 + cured)*water(1) + 0.90*water(2) + 1.50*water(3) + &
           (0.20 - cured)*water(5) + 0.90*water(6))/3.70
@@ -215,6 +217,89 @@ contains
   end subroutine Check_moisture_slots
 
   !---------------
+  subroutine Check_anderson_map ()
+
+    implicit none
+
+    ! Same external map as the native run, but Anderson uses the historical
+    ! crosswalk for all physical lookups. Distinct signed 10 m components
+    ! expose an omitted or repeated adjustment on either wind component.
+    integer, parameter :: ROWS(46) = [1, 2, 3, 1, 3, 3, 1, 3, 3, 2, 2, 2, 2, &
+        6, 5, 7, 7, 4, 6, 4, 7, 7, 10, 10, 10, 10, 10, 8, 9, 8, 8, 11, 9, 8, 9, 9, &
+        11, 12, 13, 13, 14, 14, 14, 14, 14, 14]
+    type (state_fire_t) :: grid
+    integer :: j
+
+    allocate (grid%fuels, source=anderson)
+    allocate (grid%nfuel_cat(0:47, 0:3), grid%fuel_index(0:47, 0:3), grid%uf(0:47, 0:3), grid%vf(0:47, 0:3))
+    grid%num_tiles = 4
+    grid%i_start = i_start
+    grid%i_end = i_end
+    grid%j_start = j_start
+    grid%j_end = j_end
+    grid%nfuel_cat = original
+    call grid%fuels%Resolve_fuel_indices (0, 47, 0, 3, 4, i_start, i_end, j_start, j_end, &
+        grid%nfuel_cat, grid%fuel_index, comm)
+    grid%uf = 8.0
+    grid%vf = -4.0
+    call grid%Apply_wafs ()
+    if (any (grid%nfuel_cat /= original)) error stop 'Anderson rewrote the external map'
+    do j = 1, 2
+      if (any (grid%fuel_index(1:46, j) /= ROWS)) error stop 'Incorrect Anderson crosswalk'
+      if (any (grid%uf(1:46, j) /= 8.0 * anderson%waf(ROWS))) error stop 'Anderson U adjustment differs'
+      if (any (grid%vf(1:46, j) /= -4.0 * anderson%waf(ROWS))) error stop 'Anderson V adjustment differs'
+    end do
+
+  end subroutine Check_anderson_map
+
+  !---------------
+  subroutine Check_extinction ()
+
+    implicit none
+
+    ! Two equal-area dead components straddle the exact 0.25 kg/kg threshold.
+    ! A single-class test would miss an incorrect phase weighting or slot.
+    type (fuel_scott_burgan_t) :: bed
+    integer, parameter :: ROW = 27
+    real :: moisture(6), packing, exponent, coefficient, spread, intensity, ir_dead, ir_live, limit
+    integer :: side
+
+    bed = fuels
+    bed%fgi_1h(ROW) = 1.0
+    bed%fgi_10h(ROW) = 1.0
+    bed%fgi_100h(ROW) = 0.0
+    bed%savr_1h(ROW) = 109.0
+    bed%fuelmce(ROW) = 0.25
+    bed%fgi_lh(ROW) = 0.0
+    bed%fgi_live_woody(ROW) = 0.0
+    do side = -1, 1
+      moisture = [0.125, 0.375 + real(side)*spacing(0.375), 0.05, 0.04, 1.20, 2.0]
+      call Calc_sb40_parameters (bed, ROW, moisture, packing, exponent, coefficient, spread, intensity, ir_dead, ir_live)
+      if (.not. ieee_is_finite (ir_dead)) error stop 'Nonfinite dead reaction at extinction'
+      if (side < 0 .and. ir_dead <= 0.0) error stop 'Weighted dead fuel extinguished too early'
+      if (side >= 0 .and. ir_dead /= 0.0) error stop 'Weighted dead reaction at or above extinction'
+    end do
+
+    ! Wet dead fuel pins live extinction to its lower bound. Equal-area
+    ! live particles then test the independent live threshold. Use fixed
+    ! woody load plus uncured herbaceous fuel to avoid changing the weights.
+    bed%fgi_lh(ROW) = 1.0
+    bed%fgi_live_woody(ROW) = 1.0
+    bed%savr_lh(ROW) = 1600.0
+    bed%savr_live_woody(ROW) = 1600.0
+    bed%fuelmce(ROW) = 1.0
+    do side = -1, 1
+      moisture = [1.5, 1.5, 1.5, 1.5, 1.25, 0.75 + real(side)*spacing(0.75)]
+      call Calc_sb40_parameters (bed, ROW, moisture, packing, exponent, coefficient, spread, intensity, ir_dead, ir_live, limit)
+      if (limit /= 1.0 .or. ir_dead /= 0.0) error stop 'Incorrect live extinction control'
+      if (.not. ieee_is_finite (ir_live)) error stop 'Nonfinite live reaction at extinction'
+      if (side < 0 .and. ir_live <= 0.0) error stop 'Weighted live fuel extinguished too early'
+      if (side >= 0 .and. ir_live /= 0.0) error stop 'Weighted live reaction at or above extinction'
+    end do
+
+  end subroutine Check_extinction
+
+  !---------------
   subroutine Heat_check ()
 
     implicit none
@@ -222,22 +307,20 @@ contains
     ! Equal dry mass consumption isolates GR6's 9000 versus 8000 BTU/lb heat
     ! content. Varying moisture changes latent heat only; NB dry inventory is
     ! zero even if the numerical consumption fraction is nonzero.
-    type(state_fire_t) :: grid
+    integer :: rows(3, 1)
+    real :: moisture(3, 1)
     real :: mass(3,1), sensible(3,1), latent(3,1)
     real(REAL64) :: fraction(3,1)
-    allocate(fuel_scott_burgan_t::grid%fuels)
-    call grid%fuels%Initialization (1.0)
-    allocate(grid%fuel_index(3,1), grid%fmc_g(3,1))
-    grid%fuel_index(:,1) = [1,6,41]
-    grid%fmc_g(:,1) = [0.3,0.9,0.0]
+    rows(:, 1) = [1, 6, 41]
+    moisture(:, 1) = [0.3, 0.9, 0.0]
     mass(:,1) = [1.0,1.0,0.0]
     fraction = 0.25_REAL64
     ! Separate tile calls must leave the neighboring fluxes intact.
     sensible = -1.0
     latent = -1.0
-    call Calc_fire_fluxes (4.0, grid, 1, 3, 1, 1, 1, 2, 1, 1, 1, 3, 1, 1, mass, fraction, sensible, latent)
+    call Calc_fire_fluxes (4.0, fuels, 1, 3, 1, 1, 1, 2, 1, 1, rows, moisture, mass, fraction, sensible, latent)
     if (sensible(3,1) /= -1.0 .or. latent(3,1) /= -1.0) error stop 'heat write outside owned tile'
-    call Calc_fire_fluxes (4.0, grid, 1, 3, 1, 1, 3, 3, 1, 1, 1, 3, 1, 1, mass, fraction, sensible, latent)
+    call Calc_fire_fluxes (4.0, fuels, 1, 3, 1, 1, 3, 3, 1, 1, rows, moisture, mass, fraction, sensible, latent)
     call Check (sensible(1,1),real(0.25_REAL64/4.0*8000.0*1055.0/0.45359237_REAL64),'dry-mass sensible heat')
     call Check (sensible(2,1)/sensible(1,1),1.125,'GR6 category heat')
     call Check (latent(2,1)/latent(1,1),1.46/0.86,'water per dry mass')

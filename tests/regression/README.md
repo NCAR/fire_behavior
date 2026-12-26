@@ -132,8 +132,8 @@ The `restart` suite contains 23 case-level tests, 48 moisture-initialization
 unit invocations (12 per build) and four Python harness invocations, for
 **75 CTests**. The unit and Python checks also run in `pr`.
 
-The 23 cases make **148 model invocations**. These include 23 uninterrupted
-runs, 72 chain segments, 30 moisture-loading probes, five idealized legacy-clock
+The 23 cases make **150 model invocations**. These include 23 uninterrupted
+runs, 72 chain segments, 32 moisture-loading probes, five idealized legacy-clock
 resumes, 14 rejected schedule or clock probes, two runs with extra atmospheric
 records and two runs ending between events. The probes retain separate
 diagnostics and reports.

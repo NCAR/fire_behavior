@@ -1,5 +1,6 @@
   module fuel_mod
 
+    use, intrinsic :: iso_fortran_env, only : REAL64
     use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 
     use stderrout_mod, only : Stop_simulation, Print_message
@@ -52,6 +53,8 @@
       procedure, public :: Resolve_fuel_indices
       procedure (Moisture_loads), deferred :: Moisture_loads
       procedure (Calc_prescribed_moisture), deferred :: Calc_prescribed_moisture
+      procedure (Calc_evolving_moisture), deferred :: Calc_evolving_moisture
+      procedure (Calc_combustion_fluxes), deferred :: Calc_combustion_fluxes
       procedure, public :: Check_fuels => Check_fuels
       procedure, public :: Calc_wind_adjustment_factor => Calc_wind_adjustment_factor
     end type fuel_t
@@ -99,6 +102,29 @@
         real, intent (in) :: moisture(:)
         real :: return_value
       end function Calc_prescribed_moisture
+
+      ! Evolving classes use either fixed weights or a local curing partition.
+      pure function Calc_evolving_moisture (this, k, moisture, fixed_weights) result (return_value)
+        import :: fuel_t
+        implicit none
+        class (fuel_t), intent (in) :: this
+        integer, intent (in) :: k
+        real, intent (in) :: moisture(:), fixed_weights(:)
+        real :: return_value
+      end function Calc_evolving_moisture
+
+      ! Convert consumed dry mass [kg m-2] to energy [W m-2] and water
+      ! [kg m-2 s-1] using the fuel family's heat content and water yield.
+      pure subroutine Calc_combustion_fluxes (this, k, moisture, dmass, dt, sensible, water)
+        import :: fuel_t, REAL64
+        implicit none
+        class (fuel_t), intent (in) :: this
+        integer, intent (in) :: k
+        real, intent (in) :: moisture, dt
+        real(REAL64), intent (in) :: dmass
+        real, intent (out) :: sensible
+        real(REAL64), intent (out) :: water
+      end subroutine Calc_combustion_fluxes
     end interface
 
   contains

@@ -5,6 +5,8 @@
     ! Component tables follow Table 7; empirical consumption weights retain
     ! the WRF-Fire convention. No-fuel identity is preserved in external metadata.
 
+    use, intrinsic :: iso_fortran_env, only : REAL64
+
     use fuel_mod, only : fuel_t, UNKNOWN_FUEL_CAT, MAX_MOISTURE_CLASSES
     use constants_mod, only : CONVERT_TON_PER_ACRE_TO_KG_PER_M_SQ
 
@@ -28,6 +30,8 @@
     contains
       procedure :: Calc_effective_dead_load => Scott_burgan_dead_load
       procedure :: Moisture_loads => Scott_burgan_moisture_loads
+      procedure :: Calc_evolving_moisture => Calc_scott_burgan_evolving_moisture
+      procedure :: Calc_combustion_fluxes => Calc_scott_burgan_combustion_fluxes
       procedure :: Calc_prescribed_moisture => Calc_mean_moisture
       procedure :: Calc_mean_moisture
       procedure :: Component_loads
@@ -37,6 +41,44 @@
     end type fuel_scott_burgan_t
 
   contains
+
+    !---------------
+    pure function Calc_scott_burgan_evolving_moisture (this, k, moisture, fixed_weights) result (return_value)
+
+      implicit none
+
+      class (fuel_scott_burgan_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: moisture(:), fixed_weights(:)
+
+      real :: return_value
+
+      ! Local live herbaceous moisture repartitions the load at every
+      ! update. Fixed initial weights cannot represent partial curing.
+      return_value = this%Calc_mean_moisture (k, moisture)
+
+    end function Calc_scott_burgan_evolving_moisture
+
+    !---------------
+    pure subroutine Calc_scott_burgan_combustion_fluxes (this, k, moisture, dmass, dt, sensible, water)
+
+      implicit none
+
+      class (fuel_scott_burgan_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: moisture, dt
+      real(REAL64), intent (in) :: dmass
+      real, intent (out) :: sensible
+      real(REAL64), intent (out) :: water
+
+      ! The table supplies BTU per lb of dry fuel. Retain the REAL64 order
+      ! of the energy conversion and the water mass released per fire step.
+      sensible = real (dmass/dt * this%fuelheat(k) * (1055.0_REAL64/0.45359237_REAL64))
+      water = (moisture + 0.56_REAL64) * dmass/dt
+
+    end subroutine Calc_scott_burgan_combustion_fluxes
+
+    !---------------
 
     subroutine Init_scott_burgan_fuel_model (this, fuelmc_c)
 

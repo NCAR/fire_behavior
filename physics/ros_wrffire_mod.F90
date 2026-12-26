@@ -26,7 +26,8 @@
     contains
       procedure, public :: Calc_ros => Calc_ros_wrffire
       procedure, public :: Init => Init_ros_wrffire
-      procedure, public :: Set_params => Set_ros_parameters_wrffire
+      procedure :: Set_prescribed_params
+      procedure :: Set_evolving_params
     end type ros_wrffire_t
 
   contains
@@ -116,25 +117,61 @@
 
     end subroutine Init_ros_wrffire
 
-    subroutine Set_ros_parameters_wrffire (this, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+    !---------------
+    subroutine Set_prescribed_params (this, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+        fuels, fuel_index, fmc_g)
+
+      implicit none
+
+      class (ros_wrffire_t), intent (in out) :: this
+      integer, intent (in) :: ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
+      class (fuel_t), intent (in) :: fuels
+      real, dimension (ifms:ifme, jfms:jfme), intent (in) :: fmc_g
+      integer, dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_index
+
+      call Prepare_tile (this, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+          fuels, fuel_index, fmc_g)
+
+    end subroutine Set_prescribed_params
+
+    !---------------
+    subroutine Set_evolving_params (this, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
         fuels, fuel_index, fmc_g, fmc_gc)
 
       implicit none
 
       class (ros_wrffire_t), intent (in out) :: this
-      integer, intent(in) :: ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
+      integer, intent (in) :: ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
       class (fuel_t), intent (in) :: fuels
       real, dimension (ifms:ifme, jfms:jfme), intent (in) :: fmc_g
-      integer, dimension(ifms:ifme,jfms:jfme), intent(in) :: fuel_index
-      real, intent (in), optional :: fmc_gc(ifms:,:,jfms:)
+      integer, dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_index
+      real, intent (in) :: fmc_gc(ifms:, :, jfms:)
 
+      call Prepare_tile (this, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+          fuels, fuel_index, fmc_g, fmc_gc)
 
-      real ::  fuelload, fueldepth, rtemp1, rtemp2, qig, epsilon, rhob, wn, betaop, e, c, &
+    end subroutine Set_evolving_params
+
+    !---------------
+    ! Both public entries select their source explicitly. Only this private
+    ! tile kernel can receive an absent class array. Anderson spread always
+    ! uses the effective moisture already prepared for the same cells.
+    subroutine Prepare_tile (this, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+        fuels, fuel_index, fmc_g, fmc_gc)
+
+      implicit none
+
+      class (ros_wrffire_t), intent (in out) :: this
+      integer, intent (in) :: ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
+      class (fuel_t), intent (in) :: fuels
+      real, dimension (ifms:ifme, jfms:jfme), intent (in) :: fmc_g
+      integer, dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_index
+      real, intent (in), optional :: fmc_gc(ifms:, :, jfms:)
+
+      real :: fuelload, fueldepth, rtemp1, rtemp2, qig, epsilon, rhob, wn, betaop, e, c, &
           xifr, etas, etam, a, gammax, gamma, ratio, ir, fuelloadm
       real :: moisture(MAX_MOISTURE_CLASSES)
-      integer:: i, j, k, kk
-      character (len = 128) :: msg
-
+      integer :: i, j, k
 
       ! Dispatch once per tile. Native SB40 uses class moisture before aggregation;
       ! initial/fixed-moisture calls use the prescribed dead and live controls.
@@ -227,6 +264,6 @@
         end do Loop_i
       end do Loop_j
 
-    end subroutine Set_ros_parameters_wrffire
+    end subroutine Prepare_tile
 
   end module ros_wrffire_mod

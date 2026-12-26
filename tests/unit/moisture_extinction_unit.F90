@@ -107,12 +107,12 @@ program moisture_extinction_unit
       error stop 'invalid input was accepted'
     end if
     call moisture_params%Check_fmc (0,15,0,3,1,14,1,2,category,fuels%no_fuel_cat,moisture,'Restart')
-    ! Exercise disjoint owned tiles, concurrently in OpenMP builds. Set_params
+    ! Exercise disjoint owned tiles, concurrently in OpenMP builds. Set_prescribed_params
     ! also reconstructs derived spread parameters after restart; checkpoint I/O
     ! and continuous-versus-restarted evolution are covered by regression cases.
     !$omp parallel do private(tile)
     do tile = 1, 2
-      call params%Set_params(0,15,0,3,1,14,tile,tile,fuels,category,moisture)
+      call params%Set_prescribed_params (0,15,0,3,1,14,tile,tile,fuels,category,moisture)
     end do
     !$omp end parallel do
     if (any(moisture(1:13,1:2) /= original(1:13,1:2))) error stop 'physical moisture was modified'

@@ -6,6 +6,7 @@
     use netcdf, only : nf90_open, nf90_close, nf90_inquire_attribute, nf90_nowrite, nf90_global, nf90_noerr, nf90_enotatt
     use, intrinsic :: iso_fortran_env, only : INT32, REAL32
     use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+    use fuel_mod, only : Prescribed_moisture, MAX_MOISTURE_CLASSES
     use fmc_wrffire_mod, only : fmc_wrffire_t, NAME_VAR_FMC_GC, NAME_ATT_FMOIST_LASTTIME, NAME_ATT_FMOIST_NEXTTIME, &
         NAME_ATT_FMC_INITIALIZED, NAME_ATT_FMC_INITTIME, NAME_DIM_MOISTURE_CLASS
     use mpi_mod, only : Do_halo_exchange_with_corners
@@ -549,21 +550,22 @@
 
       if (allocated (this%ros_param) .and. allocated (this%fuels)) then
         do ij = 1, this%num_tiles
-          ! fmc_g is read independently from the checkpoint, not recomputed from
-          ! fmc_gc. Valid classes cannot establish its validity, and prescribed
-          ! moisture restarts have no class state; check it before rebuilding ROS.
+          ! Validate the stored mean before rebuilding coefficients. For SB40
+          ! it must also agree with the moisture used for spread on this tile.
           call this%fmc_param%Check_fmc (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), this%i_end(ij), &
               this%j_start(ij), this%j_end(ij), this%fuel_index, this%fuels%no_fuel_cat, this%fmc_g, 'Restart')
           if (config_flags%fmoist_run) then
             select type (fmc => this%fmc_param)
               type is (fmc_wrffire_t)
-                call this%ros_param%Set_params (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), &
+                if (config_flags%fuel_opt == FUEL_SCOTT_BURGAN) call Check_sb40_mean (ij, fmc)
+                call this%ros_param%Set_evolving_params (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), &
                     this%i_end(ij), this%j_start(ij), this%j_end(ij), this%fuels, this%fuel_index, this%fmc_g, fmc%fmc_gc)
               class default
                 call Stop_simulation ('Restart ROS reconstruction requires a supported moisture component')
             end select
           else
-            call this%ros_param%Set_params (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), &
+            if (config_flags%fuel_opt == FUEL_SCOTT_BURGAN) call Check_sb40_mean (ij)
+            call this%ros_param%Set_prescribed_params (this%ifms, this%ifme, this%jfms, this%jfme, this%i_start(ij), &
                 this%i_end(ij), this%j_start(ij), this%j_end(ij), this%fuels, this%fuel_index, this%fmc_g)
           end if
         end do
@@ -573,6 +575,45 @@
 
     contains
 
+      !---------------
+      subroutine Check_sb40_mean (tile, fmc)
+
+        implicit none
+
+        integer, intent (in) :: tile
+        type (fmc_wrffire_t), intent (in), optional :: fmc
+
+        integer :: i, j, k
+        real :: moisture(MAX_MOISTURE_CLASSES), expected
+        character (len = 200) :: message
+
+        ! A finite but stale mean changes latent heat before the next FMC
+        ! update. Check the saved state without modifying it or its clock.
+        ! Both paths use the same SB40 dry-load mean, including curing.
+        moisture = Prescribed_moisture (config_flags%fuelmc_g, config_flags%fuelmc_g_live, config_flags%fuelmc_g_woody)
+        do j = this%j_start(tile), this%j_end(tile)
+          do i = this%i_start(tile), this%i_end(tile)
+            k = this%fuel_index(i, j)
+            if (k == this%fuels%no_fuel_cat) cycle
+            if (present (fmc)) then
+              expected = this%fuels%Calc_evolving_moisture (k, fmc%fmc_gc(i, :, j), fmc%fmc_gw(k, :))
+            else
+              expected = this%fuels%Calc_prescribed_moisture (k, moisture)
+            end if
+            ! Allow rounding in a six-term default-real weighted mean across
+            ! builds. Near zero, retain the scale of the expected moisture.
+            if (.not. ieee_is_finite (expected)) call Stop_simulation ('Restart SB40 moisture mean is nonfinite')
+            if (abs (this%fmc_g(i, j) - expected) > MAX_MOISTURE_CLASSES * spacing (expected)) then
+              write (message, '(a,2(1x,i0),a,2(1x,es14.6))') 'Restart SB40 moisture mismatch at i,j', i, j, &
+                  ' saved and expected [kg/kg]', this%fmc_g(i, j), expected
+              call Stop_simulation (message)
+            end if
+          end do
+        end do
+
+      end subroutine Check_sb40_mean
+
+      !---------------
       subroutine Exchange_restart_halos ()
 
         implicit none

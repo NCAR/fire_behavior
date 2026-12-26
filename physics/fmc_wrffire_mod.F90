@@ -21,7 +21,6 @@
     use ros_mod, only : ros_t
     use fmc_mod, only : fmc_t
     use fuel_mod, only : fuel_t, Prescribed_moisture, MOISTURE_CLASSES => MAX_MOISTURE_CLASSES
-    use fuel_scott_burgan_mod, only : fuel_scott_burgan_t
 
     implicit none
 
@@ -297,7 +296,7 @@
         !$OMP PARALLEL DO   &
         !$OMP PRIVATE (ij)
         do ij = 1, num_tiles
-          call ros_param%Set_params (ifms, ifme, jfms, jfme, i_start(ij), i_end(ij), j_start(ij), j_end(ij), &
+          call ros_param%Set_evolving_params (ifms, ifme, jfms, jfme, i_start(ij), i_end(ij), j_start(ij), j_end(ij), &
               fuels, fuel_index, fmc_g, this%fmc_gc)
         end do
         !$OMP END PARALLEL DO
@@ -344,33 +343,14 @@
       real, dimension(ifms:ifme, jfms:jfme), intent (in out) :: fmc_g
       class (fuel_t), intent (in) :: fuels
 
-      integer :: i, j, k, n
+      integer :: i, j, k
 
-      ! The SB40 load partition depends on the local live herbaceous water
-      ! content. Reuse the prescribed mean calculation with the current state.
-      select type (fuels)
-        type is (fuel_scott_burgan_t)
-          do j = jfts, jfte
-            do i = ifts, ifte
-              fmc_g(i, j) = fuels%Calc_mean_moisture (fuel_index(i, j), this%fmc_gc(i, :, j))
-            end do
-          end do
-          return
-      end select
-
-      ! Anderson uses fixed category weights. Keep its class summation order.
+      ! The fuel model owns the mapping from class state to effective
+      ! moisture. Only the tile's owned cells have validated table rows.
       do j = jfts, jfte
         do i = ifts, ifte
-          fmc_g(i, j) = 0.0
-        end do
-      end do
-
-      do k = 1, this%n_moisture_classes
-        do j = jfts, jfte
-          do i = ifts, ifte
-            n = fuel_index(i, j)
-            fmc_g(i, j) = fmc_g(i, j) + this%fmc_gw(n, k) * this%fmc_gc(i, k, j)
-          end do
+          k = fuel_index(i, j)
+          fmc_g(i, j) = fuels%Calc_evolving_moisture (k, this%fmc_gc(i, :, j), this%fmc_gw(k, :))
         end do
       end do
 

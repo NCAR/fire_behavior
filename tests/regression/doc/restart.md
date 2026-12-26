@@ -75,7 +75,7 @@ historical `github-pr` reference, which does not contain their keys. The
 existing reference cases in `pr` retain their approved baseline checks.
 No reference candidate is created or approved by this suite.
 
-The suite additionally runs 30 restart-loading probes for moisture initialization
+The suite runs 30 Anderson restart-loading probes for moisture initialization
 across the five layouts. Each Anderson `restart_time` case resumes a checkpoint
 copy with legacy restart metadata and requires an exact checkpoint match. The legacy copy
 omits five attributes recording the initialization flag and time, whether
@@ -88,6 +88,12 @@ comparisons to the continuity counts above. Reports keep
 expected rejection diagnostics separate from failed continuity comparisons.
 Synthetic legacy files exercise schema compatibility; they do not establish
 cross-revision equivalence.
+
+Two SB40 probes, one serial and one hybrid, change only the saved
+`fmc_g` in a TU1 cell by 0.01 kg/kg at 28 s. All six classes remain intact.
+The model must reject this finite inconsistency before producing history.
+An ordinary resume would use that mean for latent heat until the next
+moisture update at 36 s.
 
 Restart experiments currently require the standalone driver. NUOPC/ESMX and
 WRF-host restart continuity are not established here. Existing coupled PR

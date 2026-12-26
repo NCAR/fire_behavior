@@ -57,9 +57,17 @@ Native SB40 resolves categories as follows:
 ``N_FUEL_CAT_SCOTT_BURGAN`` counts the 40 burnable fuel models. Arrays allocate
 ``N_FUEL_CAT_SCOTT_BURGAN + 1`` rows, including the shared nonburnable row. This
 row count is independent of the number of fuel components or moisture classes.
-Anderson similarly uses 13 burnable rows and no-fuel row 14. It retains the
-existing SB-to-Anderson crosswalk as degraded compatibility behavior; this
-crosswalk does not provide native SB40 physics.
+With ``fuel_opt = 1``, Anderson uses 13 burnable rows and no-fuel row 14.
+A Scott and Burgan input map selects the legacy Anderson crosswalk. For
+example, code 101 uses Anderson row 1 and code 204 uses row 13. Codes 14,
+91, 92, 93, 98 and 99 all select row 14. Both 10 m wind components use the
+factor for the resolved row, including the existing 1.e-7 for no fuel.
+
+Earlier Anderson runs could replace Scott and Burgan codes with Anderson
+rows in ``nfuel_cat``. History and restart now retain the external codes.
+Postprocessing that expects values 1 through 14 should apply the crosswalk
+when interpreting those maps. An old file containing only rows cannot
+recover the original distinction between urban (91) and barren (99).
 
 Resolution runs over all owned tiles before physics initialization and after
 restart category reads. OpenMP distributes the tiles; the initial thread then
@@ -220,8 +228,13 @@ SB40 restart files carry ``sb40_formulation = 1`` to identify total dry
 inventory and component moisture treatment. Earlier experimental SB40 files
 without this attribute are rejected. For prescribed moisture, the three
 namelist moisture values must also match the restart metadata. Evolving
-moisture is restored from its six-class state. Anderson restart compatibility
-is unchanged.
+moisture is restored from its six-class state. In both modes, the reader
+checks the saved ``fmc_g`` against the dry-load mean on burnable cells,
+including the local curing partition. It allows six spacings of the expected
+default-real mean for rounding of the six class contributions. An inconsistent
+mean stops the run before spread or latent heat can use conflicting states.
+The check preserves the saved values and the next scheduled update.
+Anderson restart compatibility is unchanged.
 
 Unit validation
 ---------------
@@ -231,6 +244,9 @@ aliases, unchanged external metadata, four-tile coverage, the no-fuel WAF row,
 component table values, curing thresholds, conserved dry load, separate live
 reaction contributions, extinction, six-class moisture weighting, ROS use
 of component state, and dry-mass sensible/latent heat including GR6 and NB.
+The same map also checks the Anderson crosswalk and both adjusted wind
+components. Separate equal-area mixtures exercise the dead and live
+reactions below, at and above extinction.
 ``sb40_unknown_unit``, ``sb40_reserved_nb_unit``,
 ``sb40_fractional_unit``, ``sb40_missing_unit``, and ``sb40_nonfinite_unit``
 require the corresponding invalid map to produce a category diagnostic before
