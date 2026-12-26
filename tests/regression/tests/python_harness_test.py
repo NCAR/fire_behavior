@@ -266,10 +266,16 @@ class PythonHarnessTests(unittest.TestCase):
                     *range(161, 166), *range(181, 190), *range(201, 205), 14,
                     91, 92, 93, 98, 99
                 })
-        text = render_namelist(spec)
-        for option in ("fuel_opt=2,", "fmoist_run=.true.",
-                       "fuelmc_g_live=0.75,", "fuelmc_g_woody=0.9,"):
-            self.assertIn(option, text)
+        # Both configurations must pass distinct live moistures to the model.
+        # Using the woody default (0.90) would hide a missing namelist read.
+        restart = resolve_spec(self.document,
+                               "terrain",
+                               configuration="sb40_restart")
+        for case in (spec, restart):
+            text = render_namelist(case)
+            for option in ("fuel_opt=2,", "fmoist_run=.true.",
+                           "fuelmc_g_live=0.75,", "fuelmc_g_woody=0.6,"):
+                self.assertIn(option, text)
         fuel = self.document["cases"]["terrain"]["configurations"]["sb40"][
             "inputs"]["fuel"]
         for code in (1, 94, 101.5, 205):

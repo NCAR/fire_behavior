@@ -152,7 +152,8 @@ cells. These inputs exercise fuel lookup and heat release across the grid.
 
 Both SB40 configurations use `fuel_opt=2` and 10 m winds. Live herbaceous
 moisture of 0.75 kg/kg gives 50% curing in dynamic models. Live woody moisture
-is 0.90 kg/kg. With `fmoist_run=true`, the fuel moisture model initializes at
+is 0.60 kg/kg so a fallback to the 0.90 kg/kg default is detectable in the
+sixth checkpoint class. With `fmoist_run=true`, the fuel moisture model initializes at
 4 s and runs again at 20, 36 and 52 s. Moisture can stay constant when its
 previous value lies between the wetting and drying equilibria. Both cases
 save history every 12 s through
