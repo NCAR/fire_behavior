@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import math
+import struct
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +187,23 @@ def _validate_override(values: dict[str, Any], context: str) -> None:
                      f"{context}.inputs.{section}")
 
 
+#--------------------------------------------------------------------------------
+# Suite selection and validation
+#--------------------------------------------------------------------------------
+
+
+def _case_selections(
+        selection: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Allow different layouts for each configuration and driver."""
+    for case, choices in selection["cases"].items():
+        # Keep the single mapping for cases that share one set of layouts.
+        groups = choices if isinstance(choices, list) else [choices]
+        if not groups:
+            raise ValueError(f"Empty selection for {case}")
+        for group in groups:
+            yield case, group
+
+
 def validate_document(document: dict[str, Any]) -> None:
     """Validate all named selections before CMake registers any experiments."""
     _expect_keys(
@@ -224,20 +243,36 @@ def validate_document(document: dict[str, Any]) -> None:
         _expect_keys(selection, {"scale", "cases"}, suite)
         if selection["scale"] not in document["scales"]:
             raise ValueError(f"Unknown scale in {suite}")
-        for case, choices in selection["cases"].items():
-            _expect_keys(choices, {"configurations", "executions"},
+        selected_configs = set()
+        for case, choices in _case_selections(selection):
+            _expect_keys(choices, {"configurations", "executions", "drivers"},
                          f"{suite}.{case}")
             if case not in document["cases"]:
                 raise ValueError(f"Unknown case {case} in {suite}")
+            definition = document["cases"][case]
+            # Without a driver filter, retain the case's full driver selection.
+            group = {"drivers": definition["drivers"], **choices}
             for key, available in (("configurations",
-                                    document["cases"][case]["configurations"]),
-                                   ("executions", document["executions"])):
-                selected = choices[key]
-                if not isinstance(selected, list) or not selected or len(
-                        set(selected)) != len(
-                            selected) or set(selected) - set(available):
-                    raise ValueError(
-                        f"Unknown, empty, or repeated {key} in {suite}.{case}")
+                                    definition["configurations"]),
+                                   ("executions", document["executions"]),
+                                   ("drivers", definition["drivers"])):
+                selected = group.get(key)
+                if not isinstance(selected, list) or not selected:
+                    raise ValueError(f"Expected {key} list in {suite}.{case}")
+                if not all(
+                        isinstance(name, str) and name in available
+                        for name in selected):
+                    raise ValueError(f"Unknown {key} in {suite}.{case}")
+                if len(set(selected)) != len(selected):
+                    raise ValueError(f"Repeated {key} in {suite}.{case}")
+            # One schedule may use a serial control and MPI coupled drivers.
+            # Each driver must have a single layout list for that configuration.
+            for name in choices["configurations"]:
+                for driver in group["drivers"]:
+                    if (case, name, driver) in selected_configs:
+                        raise ValueError(
+                            f"Repeated {name} for {driver} in {suite}.{case}")
+                    selected_configs.add((case, name, driver))
 
 
 #--------------------------------------------------------------------------------
@@ -280,7 +315,9 @@ def registrations(document: dict[str, Any], variant: str,
     records = {}
     for suite, selection in document["suites"].items():
         scale = selection["scale"]
-        for case, choices in selection["cases"].items():
+        for case, choices in _case_selections(selection):
+            selected_drivers = choices.get("drivers",
+                                           document["cases"][case]["drivers"])
             for configuration in choices["configurations"]:
                 for execution in choices["executions"]:
                     layout = document["executions"][execution]
@@ -293,7 +330,7 @@ def registrations(document: dict[str, Any], variant: str,
                         if spec.get(
                                 "restart_splits") and driver != "standalone":
                             continue
-                        if driver not in document["cases"][case]["drivers"]:
+                        if driver not in selected_drivers:
                             continue
                         name = f"{driver}_{case}_{configuration}_{scale}_{execution}"
                         record = records.setdefault(
@@ -312,6 +349,27 @@ def registrations(document: dict[str, Any], variant: str,
     return list(records.values())
 
 
+def resolved_clock(spec: dict[str, Any]) -> tuple[int, int]:
+    """Resolve integer seconds/steps using the production clock's rounding rule."""
+    time = spec["namelist"]["time"]
+    step = struct.unpack("f", struct.pack("f", time["dt"]))[0]
+    intervals = [
+        time["interval_output"], spec["namelist"]["atm"]["interval_atm"],
+        time.get("restart_interval", -1)
+    ]
+    if any(value != int(value) for value in intervals):
+        raise ValueError(
+            "Output and forcing timestamps require integer seconds")
+    common = math.gcd(*(int(value) for value in intervals if value > 0))
+    ratio = common / step
+    count = round(ratio)
+    if count < 1 or abs(ratio - count) > min(0.01, 5.0e-6 * ratio):
+        raise ValueError(
+            "Schedule must be an integer number of model timesteps")
+    divisor = math.gcd(common, count)
+    return common // divisor, count // divisor
+
+
 def validate_spec(spec: dict[str, Any]) -> None:
     """Reject unsupported scientific combinations and misaligned schedules."""
     nml, inputs = spec["namelist"], spec["inputs"]
@@ -320,16 +378,10 @@ def validate_spec(spec: dict[str, Any]) -> None:
     step = _require_number(time, "dt", 1.0e-12, "time")
     output = _require_number(time, "interval_output", step, "time")
     forcing_interval = _require_number(nml["atm"], "interval_atm", step, "atm")
-    for value in (duration, step, output, forcing_interval):
-        if abs(value / step - round(value / step)) > 1.0e-10:
-            raise ValueError(
-                "Schedule must be an integer number of model timesteps")
-    # Output names and forcing Times have whole-second precision; the model
-    # timestep may be fractional provided every scheduled time aligns with it.
-    if any(value != int(value)
-           for value in (duration, output, forcing_interval)):
+    seconds, steps = resolved_clock(spec)
+    if duration != int(duration) or int(duration) * steps % seconds:
         raise ValueError(
-            "Output and forcing timestamps require integer seconds")
+            "Schedule must be an integer number of model timesteps")
     for interval in (output, forcing_interval):
         if abs(duration / interval - round(duration / interval)) > 1.0e-10:
             raise ValueError(
@@ -337,7 +389,7 @@ def validate_spec(spec: dict[str, Any]) -> None:
     if "restart_splits" in spec:
         splits = spec["restart_splits"]
         interval = _require_number(time, "restart_interval", step, "time")
-        if interval / step != round(interval / step):
+        if int(interval) * steps % seconds:
             raise ValueError(
                 "restart_interval must align with the fire timestep")
         if (not isinstance(splits, list) or not splits or any(

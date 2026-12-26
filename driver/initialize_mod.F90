@@ -1,6 +1,7 @@
   module initialize_mod
 
-    use state_mod, only : state_fire_t
+    use fire_clock_mod, only : fire_clock_t
+    use state_mod, only : state_fire_t, Init_event_clock
     use namelist_mod, only : namelist_t
     use geogrid_mod, only : geogrid_t
     use wrfdata_mod, only : wrfdata_t
@@ -9,6 +10,8 @@
 #ifdef DM_PARALLEL
     use mpi_mod, only : Convert_mpi_comm_to_f08
 #endif
+
+    implicit none
 
     private
 
@@ -23,13 +26,14 @@
       type (wrfdata_t), intent (in out) :: atm_state
       type (namelist_t), intent (in) :: config_flags
 
+      type (fire_clock_t) :: clock
       logical, parameter :: DEBUG_LOCAL = .false.
 
 
       if (DEBUG_LOCAL) call Print_message ('  Entering subroutine Init_atm_state')
 
       ! The atmospheric component reads only the time and atm namelist blocks.
-      call config_flags%Check_time_intervals (require_atm_interval = .true.)
+      call Init_event_clock (clock, config_flags, require_atm_interval = .true.)
       atm_state = wrfdata_t ('wrf.nc', config_flags)
 
       if (DEBUG_LOCAL) call Print_message ('  Leaving subroutine Init_atm_state')
@@ -126,6 +130,10 @@
       if (config_flags%restart) then
         if (DEBUG_LOCAL) call Print_message ('    Reading restart state')
         call grid%Read_restart (config_flags)
+      ! Restored fields supply the first resumed step. Only future updates
+      ! require records, even when the checkpoint falls between exchanges.
+      if (present (wrf)) &
+          call wrf%Check_forcing_schedule (grid%datetime_next_atm_update, grid%datetime_end, config_flags%interval_atm)
       end if
 
       if (DEBUG_LOCAL) then

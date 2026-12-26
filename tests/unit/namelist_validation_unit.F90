@@ -6,14 +6,18 @@ program namelist_validation_unit
   ! validate their timing without requiring the fire component's settings.
 
   use, intrinsic :: ieee_arithmetic, only : ieee_value, ieee_quiet_nan, ieee_positive_inf, ieee_negative_inf
-  use namelist_mod, only : namelist_t, FIRE_MAX_IGNITIONS_IN_NAMELIST
 #ifdef DM_PARALLEL
-  use mpi
+  use mpi, only : MPI_Init, MPI_Finalize
 #endif
+
+  use fire_clock_mod, only : fire_clock_t
+  use state_mod, only : Init_event_clock
+  use namelist_mod, only : namelist_t, FIRE_MAX_IGNITIONS_IN_NAMELIST
 
   implicit none
 
   type (namelist_t) :: config
+  type (fire_clock_t) :: clock
   character (len = 40) :: scenario
   logical :: require_atm
   integer :: ierr
@@ -83,11 +87,10 @@ program namelist_validation_unit
       error stop 'unknown namelist validation scenario'
   end select
 
-  if (index (scenario, 'atm_') == 1) then
-    call config%Check_time_intervals (require_atm_interval = .true.)
-  else
-    call config%Check_nml (require_atm_interval = require_atm)
-  end if
+  ! The atmospheric component checks only its partial configuration. Other
+  ! callers first validate fire inputs, then build the clock used by the state.
+  if (index (scenario, 'atm_') /= 1) call config%Check_nml ()
+  call Init_event_clock (clock, config, require_atm_interval = require_atm)
   write (*, '(a)') 'namelist validation accepted: ' // trim (scenario)
 #ifdef DM_PARALLEL
   call MPI_Finalize (ierr)

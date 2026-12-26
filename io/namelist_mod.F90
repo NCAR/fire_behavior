@@ -159,7 +159,7 @@
       real :: true_lat_2 = 40.363             ! true latitude 2
 
         ! Atm block
-      integer :: interval_atm = -1            ! Time step [s] of the atm (or frequency to read atm data if offline)
+      integer :: interval_atm = -1            ! Atmospheric exchange/forcing cadence [s], independent of host solver dt
       integer :: kde = 1                      ! Number of atm vertical levels
 
         ! Devel block
@@ -168,7 +168,6 @@
     contains
       procedure, public :: Broadcast_nml => Broadcast_nml
       procedure, public :: Check_nml => Check_nml
-      procedure, public :: Check_time_intervals => Check_time_intervals
       procedure, public :: Initialization => Init_namelist
       procedure, public :: Init_devel_block => Init_devel_block
       procedure, public :: Init_fire_block => Init_fire_block
@@ -382,7 +381,7 @@
 
     end subroutine Broadcast_nml
 
-    subroutine Check_nml (this, require_atm_interval)
+    subroutine Check_nml (this)
 
       use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
       use, intrinsic :: iso_fortran_env, only : real64
@@ -390,7 +389,7 @@
       implicit none
 
       class (namelist_t), intent (in) :: this
-      logical, intent (in), optional :: require_atm_interval
+
       real (real64) :: ratio, tolerance
 
 
@@ -406,7 +405,10 @@
       if (this%fire_num_ignitions > FIRE_MAX_IGNITIONS_IN_NAMELIST) &
           call Stop_simulation ('fire_num_ignitions exceeds FIRE_MAX_IGNITIONS_IN_NAMELIST')
 
-      call this%Check_time_intervals (require_atm_interval)
+      ! The perimeter check below divides by dt. State initialization resolves
+      ! the event cadence after the caller has supplied all active intervals.
+      if (.not. ieee_is_finite (this%dt)) call Stop_simulation ('dt must be finite and positive')
+      if (this%dt <= 0.0) call Stop_simulation ('dt must be finite and positive')
 
       if (this%fire_is_real_perim) then
         if (.not. ieee_is_finite (this%fire_ignition_start_time1)) &
@@ -419,47 +421,7 @@
             call Stop_simulation ('perimeter ignition time must align with a fire timestep')
       end if
 
-      if (this%restart_interval /= -1 .and. this%restart_interval <= 0) &
-          call Stop_simulation ('restart_interval must be positive or -1')
-
     end subroutine Check_nml
-
-    subroutine Check_time_intervals (this, require_atm_interval)
-
-      use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
-      use, intrinsic :: iso_fortran_env, only : real64
-
-      implicit none
-
-      class (namelist_t), intent (in) :: this
-      logical, intent (in), optional :: require_atm_interval
-      real (real64) :: ratio, tolerance
-      logical :: check_atm
-
-
-      ! The WRF-data component reads only time/atm; do not require fire settings.
-      if (.not. ieee_is_finite (this%dt)) call Stop_simulation ('dt must be finite and positive')
-      if (this%dt <= 0.0) call Stop_simulation ('dt must be finite and positive')
-
-      ! File-driven and NUOPC schedules need interval_atm; direct WRF stepping
-      ! and unforced ideal runs can leave it unset. Validate a supplied interval.
-      check_atm = this%interval_atm > 0
-      if (present (require_atm_interval)) check_atm = check_atm .or. require_atm_interval
-      if (check_atm) then
-        if (this%interval_atm <= 0) call Stop_simulation ('interval_atm must be positive for atmospheric updates')
-        ratio = real (this%interval_atm, real64) / real (this%dt, real64)
-        ! Four single-precision roundoff units in the dimensionless step count.
-        ! Cap the tolerance at 1e-4 step so long schedules cannot admit partial steps.
-        tolerance = min (1.0e-4_real64, 4.0_real64 * epsilon (this%dt) * max (1.0_real64, abs (ratio)))
-        if (anint (ratio) < 1.0_real64 .or. abs (ratio - anint (ratio)) > tolerance) &
-            call Stop_simulation ('interval_atm must be an integer multiple of dt')
-      end if
-
-      ! The equality-based scheduler can stall after a missed update.
-      ! interval_atm is the exchange interval, not necessarily the host model dt.
-      ! Intentional record skipping and output/restart alignment need a separate
-      ! time-scheduling review; bypassing this check would not implement skipping.
-    end subroutine Check_time_intervals
 
     subroutine Init_atm_block (this, file_name)
 

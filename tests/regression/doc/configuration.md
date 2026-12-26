@@ -32,6 +32,23 @@ include the `restart` configurations. GitHub CI invokes both `pr` and `restart`
 using the same four builds. The `restart` suite selects standalone runs even
 when the parent case also supports NUOPC and ESMX.
 
+Within a suite, each case accepts a single mapping of `configurations` and
+`executions` or a list of such mappings. An optional `drivers` list restricts
+a group to a subset of the case's supported drivers. Each configuration and
+driver pair belongs to at most one group per case and suite. The rounded
+terrain schedule uses `serial` for standalone and `mpi1` for NUOPC and ESMX.
+The `suites.restart.cases.terrain` selection keeps five layouts for
+the integer-step moisture cases and two for fractional scheduling.
+
+```yaml
+terrain:
+  - configurations: [restart_time, restart_step]
+    executions: [serial, omp4, mpi1, mpi4, hybrid4]
+  - configurations: [schedule_03_restart, schedule_rounded_restart,
+                     schedule_nested_restart]
+    executions: [serial, hybrid4]
+```
+
 Resolution is **defaults → case → configuration → scale**. Nested mappings
 merge; scalar values and lists replace earlier values. Execution settings are
 kept separately and cannot override science. If `case --configuration` is

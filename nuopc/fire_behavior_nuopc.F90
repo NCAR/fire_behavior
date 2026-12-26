@@ -105,7 +105,9 @@ module fire_behavior_nuopc
 
   !-----------------------------------------------------------------------------
 
-  subroutine Advertise(model, rc)
+  subroutine Advertise (model, rc)
+
+    implicit none
 
     type(ESMF_GridComp)  :: model
     integer, intent(out) :: rc
@@ -156,8 +158,11 @@ module fire_behavior_nuopc
 
     ! Init_namelist checked the fire settings. NUOPC additionally requires
     ! interval_atm for exchange and flux accumulation.
-    call config_flags%Check_time_intervals (require_atm_interval = .true.)
+    if (config_flags%interval_atm <= 0) &
+        call Stop_simulation ('interval_atm must be positive for atmospheric updates')
     call Init_fire_state (grid, config_flags)
+    if (mod (grid%final_step, grid%atm_step_interval) /= 0) &
+        call Stop_simulation ('NUOPC final time must align with the atmospheric exchange interval')
 
     ! Import/ Export Variables -----------------------------------------------------
 
@@ -315,7 +320,7 @@ module fire_behavior_nuopc
 
     if (DEBUG_LOCAL .or. DEBUG_ALL) call Print_message ('Leaving Advertise fire...')
 
-  end subroutine
+  end subroutine Advertise
 
   !-----------------------------------------------------------------------------
 
@@ -819,7 +824,7 @@ module fire_behavior_nuopc
 
   end subroutine
 
-  subroutine SetClock(model, rc)
+  subroutine SetClock (model, rc)
 
     implicit none
 
@@ -837,7 +842,9 @@ module fire_behavior_nuopc
 
     rc = ESMF_SUCCESS
 
-    call ESMF_TimeIntervalSet (timeStep, s_r8 = real (config_flags%dt, kind = ESMF_KIND_R8), rc = rc)
+    ! ESMF and CFBM must use the same exact subcycling period, including rounded dt input.
+    call ESMF_TimeIntervalSet (timeStep, s = grid%clock%seconds / grid%clock%steps, &
+        sN = mod (grid%clock%seconds, grid%clock%steps), sD = grid%clock%steps, rc = rc)
     if (ESMF_LogFoundError (rcToCheck = rc, msg = ESMF_LOGERR_PASSTHRU, line = __LINE__, file = __FILE__)) &
         return
 
@@ -863,9 +870,11 @@ module fire_behavior_nuopc
 
     if (DEBUG_LOCAL .or. DEBUG_ALL) call Print_message ('Leaving SetClock fire...')
 
-  end subroutine
+  end subroutine SetClock
 
-  subroutine Advance(model, rc)
+  subroutine Advance (model, rc)
+
+    implicit none
 
     type(ESMF_GridComp)  :: model
     integer, intent(out) :: rc
@@ -890,8 +899,8 @@ module fire_behavior_nuopc
 
     rc = ESMF_SUCCESS
 
-    ! ratio of fire to atmosphere time step
-    dtratio = config_flags%dt / config_flags%interval_atm
+    ! Each exchange window averages exactly atm_step_interval fire advances.
+    dtratio = 1.0 / real (grid%atm_step_interval)
 
     ! query for clock, importState and exportState
     call NUOPC_ModelGet(model, modelClock=clock, importState=importState, &
@@ -994,10 +1003,9 @@ module fire_behavior_nuopc
 
     if (grid%datetime_now == grid%datetime_start) call grid%Save_state ()
 
-    If_reset_fluxes: if (grid%datetime_now == grid%datetime_next_atm_update) then
+    If_reset_fluxes: if (grid%Check_and_advance_atm_event ()) then
 
       call grid%datetime_now%Print_datetime ()
-      call grid%datetime_next_atm_update%Add_seconds (config_flags%interval_atm)
 
       ptr_hflx_fire = 0.
       ptr_evap_fire = 0.
@@ -1045,7 +1053,7 @@ module fire_behavior_nuopc
 
     deallocate(grnhfx_kinematic, grnqfx_kinematic, smoke)
 
-    call grid%Handle_output (config_flags)
+    call grid%Handle_output ()
 
     call ESMF_ClockPrint(clock, options="currTime", &
       preString="------>Advancing Fire model from: ", unit=msgString, rc=rc)
@@ -1073,7 +1081,7 @@ module fire_behavior_nuopc
 
     if (DEBUG_LOCAL .or. DEBUG_ALL)  call Print_message ('Leaving Advance fire...')
 
-  end subroutine
+  end subroutine Advance
 
   subroutine Check_fire_grid_cells (fire_grid)
 
