@@ -1,5 +1,5 @@
 Fuel models and category mapping
-===============================
+================================
 
 ``fuel_opt = 1`` selects Anderson 13 compatibility behavior. ``fuel_opt = 2``
 selects native Scott and Burgan 40 (SB40), including dead/live Rothermel
@@ -16,7 +16,7 @@ fuel object from these compiled values. Moisture-response constants remain in
 the model executable.
 
 External categories and internal indices
----------------------------------------
+----------------------------------------
 
 ``nfuel_cat`` retains the external map category. It is written unchanged to
 history and restart files. ``fuel_index`` is an integer array of validated rows
@@ -128,7 +128,7 @@ The defaults are defined in ``namelist_t``. After the namelist is read and
 broadcast, the fire driver passes all three configured surface-moisture values
 to ``Init_ros_wrffire``. That routine assigns them to the ROS object before any
 spread parameters are calculated. All three arguments are required; the ROS
-class has no separate defaults. These scalar copies supply prescribed SB40 ROS;
+class has no separate defaults. The class vector supplies prescribed SB40 ROS.
 Anderson ROS uses cell-level ``fmc_g``. The namelist live-moisture control still
 initializes Anderson's live FMC class when the moisture model is active.
 The component unit test uses distinct nondefault
@@ -155,7 +155,7 @@ the SB40 moisture axis to the six reaction components in ``Component_loads``.
 
    * - Class
      - Moisture
-     - Initial control
+     - Prescribed control
      - Reaction components using this moisture
    * - 1
      - Dead 1 h

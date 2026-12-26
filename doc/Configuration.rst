@@ -221,8 +221,9 @@ output fields retain their existing single-precision NetCDF representation.
 
 ``fmoist_run``: *logical* (Default: ``.false.``)
    Enables evolving class moisture on the fire grid. The first moisture call
-   initializes the four dead classes from equilibrium and the live class from
-   ``fuelmc_g_live``, using the first supplied atmospheric forcing. Initialization
+   initializes the four dead classes from equilibrium with the atmospheric
+   forcing. The live class starts at ``fuelmc_g_live``. SB40 uses this value
+   for herbaceous fuel and ``fuelmc_g_woody`` for woody fuel. Initialization
    occurs independently of the update cadence and copies that forcing into the
    previous-forcing state. Missing, nonfinite, or invalid forcing stops the run.
    Effective moisture ``fmc_g`` is used by the spread model; class state
@@ -308,8 +309,8 @@ output fields retain their existing single-precision NetCDF representation.
    this dry load directly. Moisture still affects preignition heat, damping
    and extinction.
 
-   For each kilogram of dry fuel consumed, sensible heat release is
-   17.433 MJ. Latent heat accounts for the fuel water plus 0.56 kg of water
+   Anderson releases 17.433 MJ of sensible heat per kilogram of dry fuel.
+   Latent heat accounts for the fuel water plus 0.56 kg of water
    from combustion. At a fixed consumption rate and moisture ratio ``M``,
    both fluxes increase by a factor of ``1 + M`` relative to versions that
    divided the dry load by ``1 + M``. Changes in spread can also change
@@ -317,13 +318,13 @@ output fields retain their existing single-precision NetCDF representation.
    when assessing reproducibility.
 
 ``fuelmc_g_live``: *real* (Default: ``0.30``)
-   Generic live moisture for Anderson; live herbaceous moisture for SB40
+   Live moisture for Anderson and live herbaceous moisture for SB40
    [kg water per kg dry fuel]. SB40 herbaceous fuel is fully cured at 0.30
    and uncured at 1.20. See :doc:`Fuels` for component handling.
 
 ``fuelmc_g_woody``: *real* (Default: ``0.90``)
    SB40 live woody initial or prescribed moisture [kg water per kg dry fuel].
-   Separate from herbaceous moisture; unused by Anderson.
+   Anderson uses only the single live class.
 
 ``fuelmc_c``: *real* (Default: ``1.00``)
    Fuel moisture content of the canopy
@@ -452,7 +453,7 @@ atmospheric data.
 
 ``fuel_cat``: *integer* (Default: ``1``)
    Uniform external fuel category assigned to the whole domain. For native SB40,
-   use a code such as 101 (GR1) or 204 (SB4), not an internal table row; see :doc:`Fuels`.
+   use an external code such as 101 (GR1) or 204 (SB4). See :doc:`Fuels`.
 
 ``dz_dx``: *real* (Default: ``0.0``)
    Terrain slope in the x direction (rise over run).
