@@ -1,5 +1,5 @@
-4b6535d14db185c20d40f471873580311b1feb00
-GNU Fortran (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
+20997ee37ba6ed953decabb371653453b6d63614
+GNU Fortran (Ubuntu 11.4.0-1ubuntu1~22.04.4) 11.4.0
 Copyright (C) 2021 Free Software Foundation, Inc.
 This is free software; see the source for copying conditions.  There is NO
 warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
@@ -50,9 +50,9 @@ This netCDF 4.9.0 has been built with the following features:
   --libdir        -> /home/runner/stack/lib
   --version       -> netCDF 4.9.0
 
-Python 3.14.8
-certifi==2026.7.22
-cftime==1.6.6.1
+Python 3.14.11
+certifi==2026.11.20
+cftime==1.6.7
 netCDF4==1.7.4
 numpy==2.3.5
 PyYAML==6.0.3

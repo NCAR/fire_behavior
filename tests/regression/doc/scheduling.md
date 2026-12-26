@@ -20,7 +20,8 @@ at time zero, and moisture updates every fire step.
 The `pr` suite uses `schedule_rounded` to exercise normalization of the
 six-digit timestep during standalone and coupled integration. Each driver runs
 once. The standalone serial run supplies the reference for the one-rank MPI
-runs of NUOPC and ESMX. The 36 existing reference runs retain their original
+runs of NUOPC and ESMX. Each of the three rounded runs also has a stored
+reference for its own driver. The 36 integer-step runs retain their original
 coverage across serial, OpenMP, MPI and hybrid layouts.
 
 The `restart` suite exercises all three fractional schedules in standalone
@@ -52,10 +53,9 @@ runner; there is no separate scheduling suite or launcher.
 Acceptance requires the exact history-file inventory, forcing temperature and
 humidity from the correct record at every output, existing physical checks,
 layout/driver comparisons, and bitwise checkpoint comparisons. Restart splits
-include times between output and atmospheric events. Fractional configurations
-have no approved historical baseline; their exact timing/forcing assertions
-and same-revision comparisons provide acceptance. The existing 36 reference
-cases retain their baseline selection and tolerances.
+include times between output and atmospheric events. Historical comparisons
+cover all 39 continuous cases. The 21 restart cases use the uninterrupted run
+from the same build as their reference, including all six fractional cases.
 
 `fire_clock_unit` checks seven-day event counts, exact event timestamps, leap-day
 rollover, subsecond resolution at long elapsed times, independent output/restart

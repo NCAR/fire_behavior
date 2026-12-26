@@ -55,9 +55,9 @@ does not use a stored baseline. Both suites must pass. Unit checks run in each
 build.
 
 Normal Strict checks default to the [approved GitHub reference](../baselines/github-pr/README.md)
-committed for the original 36 cases. Fractional-step cases use exact timing and
-forcing checks and same-revision comparisons. A missing or unapproved reference
-for a case requiring one fails the check. To generate a future candidate, select
+for all 39 continuous cases. The three rounded-timestep runs also check exact
+timing, forcing records and cross-driver agreement. A missing or unapproved
+reference for any continuous case fails the check. To generate a future candidate, select
 **Run workflow** for **Fire Behavior CI Test**, choose the source revision, and
 enable `create_reference`.
 That run checks both suites without a stored reference, then creates a candidate

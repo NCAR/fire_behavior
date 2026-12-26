@@ -58,8 +58,8 @@ The three cases are `circle`, `fuels`, and `terrain`. Terrain has `u10m` and
 The `small` scale integrates for 60 s on a 72 × 72 fire grid at 100 m spacing
 with a 4 s timestep. Terrain also runs through NUOPC and ESMX with MPI and
 hybrid MPI/OpenMP. The rounded fractional timestep extends the complete
-PR matrix to 39 runs and 42 execution comparisons. The original 36 cases retain
-their approved-reference comparisons. See the
+PR matrix to 39 runs and 42 execution comparisons. All 39 runs have
+approved historical references. See the
 [YAML configuration guide](doc/configuration.md) for exact namelist options,
 configuration names, and the `large` scale.
 GNU `Strict` builds select the shared `github-pr` baseline by default.
@@ -103,11 +103,10 @@ when its diagnostic and absence of output match the specified condition.
 
 ### PR checks
 
-The `pr` suite runs the original 36 reference cases and three fractional-step
-cases, one per driver. It performs 28 layout and 14 cross-driver comparisons and retains
-all 36 approved-reference comparisons. The fractional cases use exact output
-inventories, forcing-record checks, and same-revision execution comparisons;
-they require no new stored baseline.
+The `pr` suite runs 36 integer-step cases and three fractional-step cases,
+one per driver. With the approved reference selected, the suite performs 39
+historical comparisons in addition to 28 layout and 14 cross-driver comparisons.
+The fractional cases also check exact output times and forcing records.
 
 | Build | Fortran unit checks | Python harness invocation | Model runs | Total CTests |
 | --- | ---: | ---: | ---: | ---: |
