@@ -246,7 +246,11 @@ reaction contributions, extinction, six-class moisture weighting, ROS use
 of component state, and dry-mass sensible/latent heat including GR6 and NB.
 The same map also checks the Anderson crosswalk and both adjusted wind
 components. Separate equal-area mixtures exercise the dead and live
-reactions below, at and above extinction.
+reactions below, at and above extinction. For each life state, the reaction
+vanishes if the area-weighted mean reaches extinction or if every component
+with positive surface area reaches that threshold. The second check prevents
+roundoff in the normalized area fractions from sustaining a small reaction
+at equality. It leaves the damping calculation for drier mixtures unchanged.
 ``sb40_unknown_unit``, ``sb40_reserved_nb_unit``,
 ``sb40_fractional_unit``, ``sb40_missing_unit``, and ``sb40_nonfinite_unit``
 require the corresponding invalid map to produce a category diagnostic before

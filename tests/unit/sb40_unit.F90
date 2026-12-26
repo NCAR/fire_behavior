@@ -262,7 +262,27 @@ contains
     type (fuel_scott_burgan_t) :: bed
     integer, parameter :: ROW = 27
     real :: moisture(6), packing, exponent, coefficient, spread, intensity, ir_dead, ir_live, limit
-    integer :: side
+    integer :: side, model
+
+    ! With all dead classes at their table limit, the live limit also
+    ! reduces to that value. Unequal areas can round a uniform weighted
+    ! mean downward. Neither phase may leave any residual reaction.
+    do model = 1, fuels%n_fuel_cat
+      moisture = fuels%fuelmce(model)
+      call Calc_sb40_parameters (fuels, model, moisture, packing, exponent, coefficient, spread, intensity, &
+          ir_dead, ir_live)
+      if (ir_dead /= 0.0 .or. ir_live /= 0.0) error stop 'Residual SB40 reaction at uniform extinction'
+      if (spread /= 0.0 .or. intensity /= 0.0) error stop 'Residual SB40 spread or intensity at extinction'
+
+      ! An absent dead size class has no area. Its lower moisture must
+      ! not override extinction of all particles actually in the fuelbed.
+      if (fuels%fgi_10h(model) == 0.0) moisture(2) = 0.0
+      if (fuels%fgi_100h(model) == 0.0) moisture(3) = 0.0
+      moisture(5:6) = [0.75, 0.60]
+      call Calc_sb40_parameters (fuels, model, moisture, packing, exponent, coefficient, spread, intensity, &
+          ir_dead, ir_live)
+      if (ir_dead /= 0.0) error stop 'Residual SB40 dead reaction with partial curing'
+    end do
 
     bed = fuels
     bed%fgi_1h(ROW) = 1.0

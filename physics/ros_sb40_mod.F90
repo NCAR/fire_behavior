@@ -19,6 +19,10 @@
 
     public :: Calc_sb40_parameters
 
+    ! Reaction component bounds by life state. The cured herbaceous load
+    ! belongs to the dead phase even when live herbaceous fuel remains.
+    integer, parameter :: FIRST_COMPONENT(2) = [1, 5], LAST_COMPONENT(2) = [4, 6]
+
   contains
 
     !---------------
@@ -60,7 +64,7 @@
       real(REAL64) :: sigma_bed, total_area, depth, packing, optimum, relative, gamma, a, gamma_max
       real(REAL64) :: heat_sink, flux, damp, ratio, eta_s
       real(REAL64) :: bulk_density, total_load, c, e
-      integer :: phase
+      integer :: phase, lo, hi
 
       ! 1. Initialize a nonburning result.
       ! Positive beta and b keep the caller's powers finite for no-fuel cells;
@@ -128,6 +132,12 @@
       ir = 0.0_REAL64
       do phase = 1, 2
         if (phase_area(phase) <= 0.0_REAL64 .or. phase_moisture(phase) >= mx(phase)) cycle
+        ! Normalized area fractions may sum to just below one. If every
+        ! contributing class has reached extinction, roundoff in the mean
+        ! cannot sustain reaction. No tolerance is applied to drier mixtures.
+        lo = FIRST_COMPONENT(phase)
+        hi = LAST_COMPONENT(phase)
+        if (all (area(lo:hi) <= 0.0_REAL64 .or. mc(lo:hi) >= mx(phase))) cycle
         ratio = phase_moisture(phase)/mx(phase)
         damp = max(0.0_REAL64,1.0_REAL64-2.59_REAL64*ratio+5.11_REAL64*ratio**2-3.52_REAL64*ratio**3)
         ir(phase) = gamma*net_load(phase)*real(fuels%fuelheat(k),REAL64)*eta_s*damp
@@ -184,13 +194,8 @@
       phase_moisture = 0.0_REAL64
 
       do phase = 1, 2
-        lo = 1
-        hi = 4
-        if (phase == 2) then
-          lo = 5
-          hi = 6
-        end if
-
+        lo = FIRST_COMPONENT(phase)
+        hi = LAST_COMPONENT(phase)
         if (phase_area(phase) <= 0.0_REAL64) cycle
         fraction(lo:hi) = area(lo:hi)/phase_area(phase)
         phase_moisture(phase) = sum(fraction(lo:hi)*mc(lo:hi))
