@@ -14,12 +14,41 @@
     use mpi_mod, only : Do_halo_exchange_with_corners
 #endif
 
+    implicit none
+
     private
 
-    public :: Advance_fire_model
+    public :: Advance_fire_model, Sweep_initial_perimeter
 
   contains
 
+    !#---------------
+    ! At activation the state owner has already set the observed level set and
+    ! ignition times. Convert only the distance field, preserving those times
+    ! and the supplied geometry in lfn_hist. The solver exchanges its input
+    ! before evaluating the interface stencil. Method 1 is fast sweeping.
+    !#---------------
+    subroutine Sweep_initial_perimeter (grid)
+
+      implicit none
+
+      type (state_fire_t), intent (in out) :: grid
+
+      integer, parameter :: FAST_SWEEPING = 1
+
+
+      call Reinit_level_set_fast_dist (grid%lfn_s0, grid%lfn, grid%i_start, grid%i_end, grid%j_start, grid%j_end, &
+          grid%ifms, grid%ifme, grid%jfms, grid%jfme, grid%num_tiles, FAST_SWEEPING, grid%dx, grid%dy, &
+          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, grid%ifds, grid%ifde, grid%jfds, grid%jfde, grid%cart_comm)
+#ifdef DM_PARALLEL
+      call Do_halo_exchange_with_corners (grid%lfn, grid%ifms, grid%ifme, grid%jfms, grid%jfme, &
+          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, N_POINTS_IN_HALO, grid%cart_comm)
+#endif
+      call Print_message ('Startup fast-distance reinit completed for real-perimeter initialization')
+
+    end subroutine Sweep_initial_perimeter
+
+    !#---------------
     subroutine Advance_fire_model (config_flags, grid)
 
       ! Purpose advance the fire from time_start to time_start + dt
@@ -56,8 +85,14 @@
       ! and the driver clock, avoiding a differently rounded time_start + dt.
       time_end = grid%itimestep * grid%dt
 
-      do_fastdist = config_flags%fast_dist_reinit_opt > 0 .and. grid%itimestep > 0 .and. &
-          mod (grid%itimestep - 1, config_flags%fast_dist_reinit_freq) == 0
+      ! A pending observed perimeter has no zero contour to sweep. Keep the
+      ! periodic phase tied to the original epoch across delayed starts and restarts.
+      do_fastdist = .false.
+      if (config_flags%fast_dist_reinit_opt > 0 .and. &
+          (.not. config_flags%fire_is_real_perim .or. grid%fire_perimeter_ignited)) then
+        if (config_flags%fast_dist_reinit_freq <= 0) call Stop_simulation ('Fast-distance frequency must be positive')
+        do_fastdist = mod (grid%itimestep - 1, config_flags%fast_dist_reinit_freq) == 0
+      end if
       reinit_scheduled = do_fastdist .or. config_flags%fire_lsm_reinit
       exact_active_front_calls = 0
       has_pre_reinit_mask = .false.
@@ -73,9 +108,9 @@
       if (grid%lfn_diag%enabled .and. config_flags%use_active_front .and. reinit_scheduled) then
         call Compute_active_front_masks (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
             grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, config_flags%active_front_band_ngp, grid%cart_comm, &
-            grid%lfn_out, grid%nfuel_cat, grid%lfn_diag%active_front_mask, &
+            grid%lfn_out, grid%fuel_index, grid%fuels%no_fuel_cat, grid%lfn_diag%active_front_mask, &
             grid%lfn_diag%barrier_contact_front_mask, grid%lfn_diag%band_mask)
-        call Update_ros_lfn_error (grid, grid%lfn_diag%active_front_mask)
+        call Update_ros_lfn_error (grid, .true.)
         exact_active_front_calls = exact_active_front_calls + 1
         has_pre_reinit_mask = .true.
       end if
@@ -168,7 +203,10 @@
       ! Check_nml rejects it pending a separate review of split advances.
       if (config_flags%fire_is_real_perim .and. .not. grid%fire_perimeter_ignited) then
         ignition_time = anint (config_flags%fire_ignition_start_time1 / grid%dt) * grid%dt
-        if (ignition_time <= time_end) call grid%Ignite_fire_perimeter (ignition_time)
+        if (ignition_time <= time_end) then
+          call grid%Ignite_fire_perimeter (ignition_time)
+          if (config_flags%fast_dist_reinit_at_startup) call Sweep_initial_perimeter (grid)
+        end if
       end if
  
       if (DEBUG_LOCAL) call Print_message ('calling Ignite_fire_line...')
@@ -195,10 +233,10 @@
       if (grid%lfn_diag%enabled .and. config_flags%use_active_front) then
         call Compute_active_front_masks (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
             grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, config_flags%active_front_band_ngp, grid%cart_comm, &
-            grid%lfn, grid%nfuel_cat, grid%lfn_diag%active_front_mask, &
+            grid%lfn, grid%fuel_index, grid%fuels%no_fuel_cat, grid%lfn_diag%active_front_mask, &
             grid%lfn_diag%barrier_contact_front_mask, grid%lfn_diag%band_mask)
         exact_active_front_calls = exact_active_front_calls + 1
-        if (.not. has_pre_reinit_mask) call Update_ros_lfn_error (grid, grid%lfn_diag%active_front_mask)
+        if (.not. has_pre_reinit_mask) call Update_ros_lfn_error (grid, .true.)
       end if
       ! Synchronize ignition changes above, then refresh physical boundaries
       ! before subcell fuel-area and ignition-age interpolation.
@@ -229,8 +267,9 @@
         grid%lfn_diag%active_front_mask = 0.0
         grid%lfn_diag%barrier_contact_front_mask = 0.0
         call Expand_diagnostic_band (ifms, ifme, jfms, jfme, grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, &
-            config_flags%active_front_band_ngp, grid%cart_comm, grid%fire_area_change_rate, grid%nfuel_cat, grid%lfn_diag%band_mask)
-        call Update_ros_lfn_error (grid, grid%lfn_diag%band_mask)
+            config_flags%active_front_band_ngp, grid%cart_comm, grid%fire_area_change_rate, &
+            grid%fuel_index, grid%fuels%no_fuel_cat, grid%lfn_diag%band_mask)
+        call Update_ros_lfn_error (grid, .false.)
       end if
 
       if (grid%lfn_diag%enabled .and. config_flags%fire_print_msg > 1) then
@@ -268,12 +307,14 @@
 
     end subroutine Advance_fire_model
 
-    subroutine Update_ros_lfn_error (grid, support_mask)
+    subroutine Update_ros_lfn_error (grid, exact_front)
 
       implicit none
 
       type (state_fire_t), intent (in out) :: grid
-      real, dimension(grid%ifms:grid%ifme, grid%jfms:grid%jfme), intent (in) :: support_mask
+      logical, intent (in) :: exact_front
+
+      real :: support
 
       integer :: i, j
       real, parameter :: GRAD_NORM_MIN = 100.0 * epsilon (0.0)
@@ -282,7 +323,10 @@
       grid%lfn_diag%ros_lfn_error_front = 0.0
       do j = grid%jfps, grid%jfpe
         do i = grid%ifps, grid%ifpe
-          if (support_mask(i, j) > 0.5 .and. abs (grid%lfn_diag%grad_norm_ls(i, j)) > GRAD_NORM_MIN) then
+          ! Match the final propagation-stage tendency and gradient. Exact
+          ! connectivity uses the interface before reinitialization if available.
+          support = merge (grid%lfn_diag%active_front_mask(i, j), grid%lfn_diag%band_mask(i, j), exact_front)
+          if (support > 0.5 .and. abs (grid%lfn_diag%grad_norm_ls(i, j)) > GRAD_NORM_MIN) then
             grid%lfn_diag%ros_lfn_error_front(i, j) = &
                 -grid%lfn_diag%lfn_tend(i, j) / grid%lfn_diag%grad_norm_ls(i, j) - grid%ros(i, j)
           end if
@@ -290,54 +334,6 @@
       end do
 
     end subroutine Update_ros_lfn_error
-
-    subroutine Ignite_prescribed_fires (grid, config_flags, time_start, ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde)
-
-      implicit none
-
-      type (namelist_t), intent (in) :: config_flags
-      type (state_fire_t), intent (in out) :: grid
-      real, intent (in) :: time_start
-      integer, intent (in) :: ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde
-
-      real, parameter :: EPSILON = 0.00001
-      integer :: i, j, ig, ignitions_done, start_time_ig, end_time_ig, ignited
-        ! number of gridpts ignited in a given ignition
-      integer :: ignited_tile(config_flags%fire_num_ignitions)
-
-
-      ig = 1
-      start_time_ig = grid%ignition_lines%start_time(ig)
-      end_time_ig  = grid%ignition_lines%end_time(ig)
-      ignitions_done = 0
-
-      if (config_flags%fire_is_real_perim .and. .not. grid%real_perim_initialized .and. &
-          time_start >= start_time_ig .and. time_start < start_time_ig + grid%dt) then
-        ignited = 0
-        do j = jfts, jfte
-          do i = ifts, ifte
-            grid%lfn(i, j) = grid%lfn_hist(i, j)
-            if (abs(grid%lfn(i, j)) < EPSILON) then
-              grid%tign_g(i, j) = time_start
-              ignited = ignited + 1
-            end if
-          end do
-        end do
-
-        call Extrapol_var_at_bdys (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
-            ifts, ifte, jfts, jfte, grid%lfn)
-
-      else if (.not. config_flags%fire_is_real_perim) then
-        do ig = 1, config_flags%fire_num_ignitions
-          call grid%ignition_lines%Ignite_fire (ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
-              ig, time_start, time_start + grid%dt,  grid%lons, grid%lats, grid%unit_fxlong, grid%unit_fxlat, &
-              grid%lfn, grid%tign_g, ignited)
-          ignitions_done = ignitions_done + 1
-          ignited_tile(ignitions_done) = ignited
-        end do
-      end if
-
-    end subroutine Ignite_prescribed_fires
 
     subroutine Ignite_fire_line (ignition_lines, num_ignitions, time_start, time_end, &
         ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, lons, lats, unit_fxlong, unit_fxlat, lfn, tign)

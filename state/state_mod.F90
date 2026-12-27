@@ -132,7 +132,6 @@
       integer :: nx ! "number of longitudinal grid points" "1"
       integer :: ny ! "number of latitudinal grid points" "1"
       real :: cen_lat, cen_lon
-      logical :: real_perim_initialized = .false.
 
         ! Output
       integer :: output_level
@@ -288,7 +287,7 @@
       allocate (this%fgrnqfx(ifms:ifme, jfms:jfme))
       allocate (this%fcanhfx(ifms:ifme, jfms:jfme))
       allocate (this%fcanqfx(ifms:ifme, jfms:jfme))
-      allocate (this%ros(ifms:ifme, jfms:jfme))
+      allocate (this%ros(ifms:ifme, jfms:jfme), source=0.0)
       allocate (this%fz0(ifms:ifme, jfms:jfme))
       allocate (this%fuel_time(ifms:ifme, jfms:jfme))
       allocate (this%fire_psfc(ifms:ifme, jfms:jfme))
@@ -750,8 +749,6 @@
           call Stop_simulation ('Not ready to complete fire state initialization 3')
 
       end select Set_topo_fuels
-
-
 
       if (DEBUG_LOCAL) call this%Print()
 

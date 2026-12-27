@@ -170,13 +170,15 @@
     ! ***************************************************************************
 
     subroutine Compute_active_front_masks (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, ifps, ifpe, jfps, jfpe, &
-        active_front_band_ngp, cart_comm, lfn_field, nfuel_cat, active_front_mask, barrier_contact_front_mask, band_mask)
+        active_front_band_ngp, cart_comm, lfn_field, fuel_index, no_fuel_cat, &
+        active_front_mask, barrier_contact_front_mask, band_mask)
 
       implicit none
 
       integer, intent (in) :: ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, ifps, ifpe, jfps, jfpe
       integer, intent (in) :: active_front_band_ngp, cart_comm
-      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: lfn_field, nfuel_cat
+      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: lfn_field
+      integer, intent (in) :: fuel_index(ifms:ifme, jfms:jfme), no_fuel_cat
       real, dimension(ifms:ifme, jfms:jfme), intent (out) :: active_front_mask, barrier_contact_front_mask, band_mask
 
       integer :: di, dj, i, j, shell_width, step
@@ -208,10 +210,11 @@
       barrier_contact_front_mask = 0.0
       band_mask = 0.0
 
+      ! All external nonburnable codes share the configured fuel barrier row for this fuel family.
       ! Form the derived mask on owned cells so global exterior halos remain defined as zero.
       do j = jfps, jfpe
         do i = ifps, ifpe
-          if (lfn_field(i, j) >= 0.0 .and. int (nfuel_cat(i, j)) /= 14) pos_burnable(i, j) = 1.0
+          if (lfn_field(i, j) >= 0.0 .and. fuel_index(i, j) /= no_fuel_cat) pos_burnable(i, j) = 1.0
         end do
       end do
 #ifdef DM_PARALLEL
@@ -258,7 +261,7 @@
 
       do j = jfps, jfpe
         do i = ifps, ifpe
-          if (lfn_field(i, j) >= 0.0 .or. int (nfuel_cat(i, j)) == 14) cycle
+          if (lfn_field(i, j) >= 0.0 .or. fuel_index(i, j) == no_fuel_cat) cycle
 
           has_positive_neighbor = .false.
           has_exterior_neighbor = .false.
@@ -326,7 +329,7 @@
 #endif
         do j = jfps, jfpe
           do i = ifps, ifpe
-            if (lfn_field(i, j) >= 0.0 .or. int (nfuel_cat(i, j)) == 14 .or. band_mask(i, j) > 0.5 .or. &
+            if (lfn_field(i, j) >= 0.0 .or. fuel_index(i, j) == no_fuel_cat .or. band_mask(i, j) > 0.5 .or. &
                 barrier_contact_front_mask(i, j) > 0.5) cycle
             if (frontier_prev_neg(i - 1, j) > 0.5 .or. frontier_prev_neg(i + 1, j) > 0.5 .or. &
                 frontier_prev_neg(i, j - 1) > 0.5 .or. frontier_prev_neg(i, j + 1) > 0.5) then
@@ -345,12 +348,13 @@
     ! ***************************************************************************
 
     subroutine Expand_diagnostic_band (ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, active_front_band_ngp, cart_comm, &
-        fire_area_change_rate, nfuel_cat, band_mask)
+        fire_area_change_rate, fuel_index, no_fuel_cat, band_mask)
 
       implicit none
 
       integer, intent (in) :: ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, active_front_band_ngp, cart_comm
-      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: fire_area_change_rate, nfuel_cat
+      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: fire_area_change_rate
+      integer, intent (in) :: fuel_index(ifms:ifme, jfms:jfme), no_fuel_cat
       real, dimension(ifms:ifme, jfms:jfme), intent (out) :: band_mask
 
       integer :: i, j, step
@@ -365,6 +369,8 @@
 
       do j = jfps, jfpe
         do i = ifps, ifpe
+          ! Subcell interpolation can change area over a nonburnable cell.
+          ! Retain every measured seed but expand only into burnable cells.
           if (abs (fire_area_change_rate(i, j)) > 0.0) then
             frontier_curr(i, j) = 1.0
             band_mask(i, j) = 1.0
@@ -380,7 +386,7 @@
 #endif
         do j = jfps, jfpe
           do i = ifps, ifpe
-            if (int (nfuel_cat(i, j)) == 14 .or. band_mask(i, j) > 0.5) cycle
+            if (fuel_index(i, j) == no_fuel_cat .or. band_mask(i, j) > 0.5) cycle
             if (frontier_prev(i - 1, j) > 0.5 .or. frontier_prev(i + 1, j) > 0.5 .or. &
                 frontier_prev(i, j - 1) > 0.5 .or. frontier_prev(i, j + 1) > 0.5) then
               frontier_curr(i, j) = 1.0
@@ -772,7 +778,11 @@
 #ifdef DM_PARALLEL
       call Sum_across_mpi_tasks (detection_flag, grid%cart_comm, detection_sum)
       call Max_across_mpi_tasks (location_i, grid%cart_comm, global_location_i)
+      ! Select a single reported cluster. Independent coordinate and size
+      ! maxima can describe a location that no rank actually detected.
+      if (location_i /= global_location_i) location_j = -1.0
       call Max_across_mpi_tasks (location_j, grid%cart_comm, global_location_j)
+      if (location_j /= global_location_j) size_value = -1.0
       call Max_across_mpi_tasks (size_value, grid%cart_comm, global_size_value)
 #else
       detection_sum = detection_flag
@@ -782,18 +792,15 @@
 #endif
 
       if (detection_sum > 0.0) then
-        call grid%Update_current_datetime ()
-        call grid%Save_state ()
-
         write (msg, '(a, i6, a, i6, a, i6, a)') 'Isolated negative LFN cluster (size', int (global_size_value), ') near (i=', &
             int (global_location_i), ', j=', int (global_location_j), ').'
         if (mode_value == 1) then
-          grid%datetime_now = grid%datetime_start
-          call grid%datetime_now%Add_seconds (grid%itimestep * grid%dt)
+          ! Only a fatal detection needs an unscheduled diagnostic snapshot.
+          call grid%Update_current_datetime ()
           call grid%Save_state ()
           call Stop_simulation (trim (msg))
         else
-          msg = trim (msg) // ' Report-only mode active; continuing.'
+          msg = trim (msg) // ' Continuing in report-only mode.'
           call Print_message (trim (msg))
         end if
       end if
@@ -1902,6 +1909,7 @@
       logical, parameter :: DEBUG_LOCAL = .false.
 
 
+      if (dx /= dy) call Stop_simulation ('Fast sweeping requires equal fire-grid spacing in x and y')
       if (DEBUG_LOCAL) call Print_message ('Entering Reinit_level_set_fast_dist')
 
         ! Init arrays
@@ -2301,7 +2309,6 @@
       real :: ax, ay, tmp, h
 
 
-      if (dx /= dy) call Stop_simulation ('This eikonal sover only works for homogenous grids (dx = dy)')
 
       ax = min (lfn(i - 1, j), lfn(i + 1, j))
       ay = min (lfn(i, j - 1), lfn(i, j + 1))
@@ -2319,8 +2326,9 @@
     subroutine Reinit_ls_fsm (lfn, status, i_start, i_end, j_start, j_end, num_tiles, dx, dy, &
         ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, cart_comm)
 
-    ! Purpose: Fast Sweeping Method. It is thread safe and there are no race conditions. 
-    !          It will not give bit for bit results but will converge to the right solution.
+    ! In-place updates read neighbors across tile boundaries. Keep the
+    ! original tile order within a rank and exchange after each sweep.
+    ! Only the independent initialization and final signs use OpenMP.
 
 #ifdef DM_PARALLEL
       use mpi
@@ -2346,8 +2354,6 @@
         max_diff = 0.0
 
           ! Sweep: i=1->nx, j=1->ny
-        !$omp parallel do default(shared) private(i, j, old, new_val, diff, ifts, ifte, jfts, jfte, ij) &
-        !$omp reduction(max:max_diff)
         do ij = 1, num_tiles
           ifts = i_start(ij)
           ifte = i_end(ij)
@@ -2366,15 +2372,12 @@
             end do
           end do
         end do
-        !$omp end parallel do
 
 #ifdef DM_PARALLEL
         call Do_halo_exchange (lfn, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, N_POINTS_IN_HALO, cart_comm)
 #endif
 
           ! Sweep: i=nx->1, j=1->ny
-        !$omp parallel do default(shared) private(i, j, old, new_val, diff, ifts, ifte, jfts, jfte, ij) &
-        !$omp reduction(max:max_diff)
         do ij = 1, num_tiles
           ifts = i_start(ij)
           ifte = i_end(ij)
@@ -2393,15 +2396,12 @@
             end do
           end do
         end do
-        !$omp end parallel do
 
 #ifdef DM_PARALLEL
         call Do_halo_exchange (lfn, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, N_POINTS_IN_HALO, cart_comm)
 #endif
 
           ! Sweep: i=1->nx, j=ny->1
-        !$omp parallel do default(shared) private(i, j, old, new_val, diff, ifts, ifte, jfts, jfte, ij) &
-        !$omp reduction(max:max_diff)
         do ij = 1, num_tiles
           ifts = i_start(ij)
           ifte = i_end(ij)
@@ -2420,15 +2420,12 @@
             end do
           end do
         end do
-        !$omp end parallel do
 
 #ifdef DM_PARALLEL
         call Do_halo_exchange (lfn, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, N_POINTS_IN_HALO, cart_comm)
 #endif
 
           ! Sweep: i=nx->1, j=ny->1
-        !$omp parallel do default(shared) private(i, j, old, new_val, diff, ifts, ifte, jfts, jfte, ij) &
-        !$omp reduction(max:max_diff)
         do ij = 1, num_tiles
           ifts = i_start(ij)
           ifte = i_end(ij)
@@ -2447,7 +2444,6 @@
             end do
           end do
         end do
-        !$omp end parallel do
 
 #ifdef DM_PARALLEL
         call Do_halo_exchange (lfn, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, N_POINTS_IN_HALO, cart_comm)
