@@ -3,8 +3,9 @@ program level_set_unit
   ! A small Cartesian patch separates subcell pinning, topological
   ! connectivity and spread limits from atmospheric interpolation.
 #ifdef DM_PARALLEL
-  use mpi, only : MPI_Init_thread, MPI_THREAD_FUNNELED, MPI_Cart_create, MPI_COMM_SELF, &
-      MPI_Comm_free, MPI_Finalize, MPI_SUCCESS
+  ! Match the integer communicator interface in state_mod. Cray MPI
+  ! supplies MPI_Cart_create as an external in this Fortran binding.
+  use mpi
 #endif
 
   use level_set_mod, only : Compute_active_front_masks, Expand_diagnostic_band, Reinit_level_set
