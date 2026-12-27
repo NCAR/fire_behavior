@@ -57,6 +57,13 @@ categories, so it remains exact. Terrain and coordinates also remain exact. Only
 `fz0` receives a cross-driver static-field exception because it is spatially
 interpolated using different standalone and ESMF mapping weights.
 
+The [SB40 cases](cases.md#native-sb40-fuels) require an exact match to the
+input fuel map in each history file. Each burnable model must have at least
+one cell and time with simultaneous positive sensible and latent heat fluxes.
+Both fluxes must remain zero in every nonburnable cell, including those inside
+the prescribed perimeter. At least one burnable cell must change `fmc_g`
+after the 12 s history record, so initialization alone cannot satisfy the test.
+
 The observed same-driver results were bitwise identical for all fields. That is
 stronger than the acceptance requirement for the dynamic fields in this table.
 Do not describe dynamic-field bitwise equality as an enforced rule. Likewise,

@@ -10,7 +10,7 @@ from typing import Any
 import netCDF4
 import numpy as np
 from generate_inputs import DATE_FORMAT
-from config import resolved_clock
+from config import SB40_BURNABLE, SB40_NONBURNABLE, resolved_clock
 
 OUTPUT_METADATA = {
     "lats": ("degrees_north", "fire-grid cell-center latitude"),
@@ -243,6 +243,10 @@ def validate_outputs(run_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
                         validation["reasons"].append(
                             "delayed perimeter is active before its scheduled time"
                         )
+    if spec["identity"]["configuration"] in (
+            "sb40", "sb40_restart") and expected <= actual:
+        validation["sb40"] = check_sb40_history(run_dir, spec)
+        validation["reasons"].extend(validation["sb40"]["reasons"])
     if spec["namelist"]["fire"]["wind_vinterp_opt"] == 0 and expected <= actual:
         validation["wind_profile"] = check_wind_profile(
             run_dir / sorted(expected)[-1], spec)
@@ -262,6 +266,55 @@ def validate_outputs(run_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
         validation["reasons"].extend(validation["forcing_history"]["reasons"])
     validation["pass"] = not validation["reasons"]
     return validation
+
+
+#---------------
+# Native SB40 perimeter experiment
+#---------------
+
+
+def check_sb40_history(run_dir: Path, spec: dict[str, Any]) -> dict[str, Any]:
+    """Check external codes, heat release and moisture after cold start."""
+    reasons = []
+    with netCDF4.Dataset(run_dir / "geo_em.d01.nc") as geo:
+        codes = geo["NFUEL_CAT"][0]
+    if set(np.unique(codes)) != SB40_BURNABLE | SB40_NONBURNABLE:
+        reasons.append("SB40 map must contain all 46 external codes")
+    nonburnable = np.isin(codes, list(SB40_NONBURNABLE))
+    active = set()
+    initial = None
+    evolved = False
+    for index, name in enumerate(expected_output_names(spec)):
+        with netCDF4.Dataset(run_dir / name) as dataset:
+            if not np.array_equal(dataset["nfuel_cat"][:], codes):
+                reasons.append(f"{name} changed external SB40 fuel codes")
+            sensible = dataset["fgrnhfx"][:]
+            latent = dataset["fgrnqfx"][:]
+            # A prescribed perimeter may cross a zero-load cell. Its
+            # fractional consumption alone cannot establish combustion.
+            if np.any(sensible[nonburnable] != 0) or np.any(
+                    latent[nonburnable] != 0):
+                reasons.append(f"{name} released heat in nonburnable cells")
+            active.update(
+                int(code)
+                for code in np.unique(codes[(sensible > 0) & (latent > 0)]))
+
+            # The first advance initializes equilibrium at 4 s. Compare the
+            # 12 s state with later records so initialization alone cannot pass.
+            if index == 1:
+                initial = dataset["fmc_g"][:]
+            elif index > 1:
+                moisture = dataset["fmc_g"][:]
+                evolved |= bool(
+                    np.any(moisture[~nonburnable] != initial[~nonburnable]))
+    if active != SB40_BURNABLE:
+        reasons.append(
+            "Expected both heat fluxes for all 40 burnable SB40 models")
+    if not evolved:
+        reasons.append("SB40 moisture did not evolve after initialization")
+    return dict(heat_release_codes=sorted(active),
+                moisture_evolved=evolved,
+                reasons=reasons)
 
 
 def check_forcing_history(run_dir: Path, spec: dict[str,
@@ -380,7 +433,7 @@ def check_wind_profile(path: Path, spec: dict[str, Any]) -> dict[str, Any]:
 def check_surface_wind(path: Path, spec: dict[str, Any]) -> dict[str, Any]:
     """Require surface wind direction and attenuation on every fueled cell.
 
-    All selected Anderson fuels have a positive adjustment factor below one.
+    Both fuel families currently use positive adjustment factors below one.
     Thus nonzero forcing must remain nonzero with the same direction;
     an initially zero component must remain zero. Cross-execution comparisons
     separately check the exact numerical values.

@@ -25,7 +25,9 @@ program moisture_extinction_unit
   type(fuel_anderson_t) :: fuels
   type(fmc_wrffire_t) :: moisture_params
   type(ros_wrffire_t) :: params
-  real :: category(0:15,0:3), moisture(0:15,0:3), original(1:14,1:2)
+  ! Physics interfaces consume resolved integer rows; zero marks unused test halos.
+  integer :: category(0:15,0:3)
+  real :: moisture(0:15,0:3), original(1:14,1:2)
   real :: spread(0:15,0:3), flame(0:15,0:3), front(0:15,0:3), area(0:15,0:3)
   real :: ir, expected_ir, expected_r0, expected_iboros, factor, nan, wind, slope
   integer :: i, j, tile, sample, direction, ierr
@@ -38,13 +40,15 @@ program moisture_extinction_unit
   ! Prescribed moisture allocates an FMC object without initializing class state.
   ! Its inherited Check_fmc binding must validate the supplied array in this case.
   call fuels%Initialization(1.0)
-  call params%Init(0,15,0,3)
+  ! Initialize the prescribed controls explicitly. Anderson ROS uses the cell
+  ! moisture array varied below to exercise each category's extinction limit.
+  call params%Init(0,15,0,3,fuelmc_g_live=0.30,fuelmc_g_woody=0.90,fuelmc_g=0.08)
   nan = ieee_value(0.0, ieee_quiet_nan)
   ! Unavailable halos and the nonburnable cell must not enter fuel physics.
-  category = nan
+  category = 0
   moisture = nan
   do i = 1, 14
-    category(i,1:2) = real(i)
+    category(i,1:2) = i
   end do
   area = 0.5
 
@@ -103,12 +107,12 @@ program moisture_extinction_unit
       error stop 'invalid input was accepted'
     end if
     call moisture_params%Check_fmc (0,15,0,3,1,14,1,2,category,fuels%no_fuel_cat,moisture,'Restart')
-    ! Exercise disjoint owned tiles, concurrently in OpenMP builds. Set_params
+    ! Exercise disjoint owned tiles, concurrently in OpenMP builds. Set_prescribed_params
     ! also reconstructs derived spread parameters after restart; checkpoint I/O
     ! and continuous-versus-restarted evolution are covered by regression cases.
     !$omp parallel do private(tile)
     do tile = 1, 2
-      call params%Set_params(0,15,0,3,1,14,tile,tile,fuels,category,moisture)
+      call params%Set_prescribed_params (0,15,0,3,1,14,tile,tile,fuels,category,moisture)
     end do
     !$omp end parallel do
     if (any(moisture(1:13,1:2) /= original(1:13,1:2))) error stop 'physical moisture was modified'

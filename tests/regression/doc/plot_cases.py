@@ -33,7 +33,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Circle, Rectangle
 import numpy as np
 
-from config import load_yaml, resolve_spec
+from config import SB40_NONBURNABLE, load_yaml, resolve_spec
 from generate_inputs import _fields
 
 #--------------------------------------------------------------------------------
@@ -270,6 +270,65 @@ def plot_profiles(spec: dict[str, Any], destination: Path) -> None:
     save_figure(fig, destination)
 
 
+#--------------------------------------------------------------------------------
+# Native fuel codes around the prescribed perimeter
+#--------------------------------------------------------------------------------
+
+
+def plot_sb40(spec: dict[str, Any], destination: Path) -> None:
+    """Show external fuel codes and ignition coverage on the central fire grid."""
+    fields = _fields(spec)
+    codes = fields["NFUEL_CAT"]
+    ny, nx = codes.shape
+    fig, ax = plt.subplots(figsize=(7.5, 7.5), constrained_layout=True)
+    # Show one cell beyond the 500 m perimeter on the 100 m grid. Classify
+    # cell centers using the input level set so the map also describes the
+    # restart case before the fire advances beyond the observed perimeter.
+    colors = {
+        "Burnable inside": "#97d4b7",
+        "Burnable outside": "#e3f1eb",
+        "Nonburnable": "#c6cad5"
+    }
+    for j in range(ny // 2 - 6, ny // 2 + 6):
+        for i in range(nx // 2 - 6, nx // 2 + 6):
+            code = int(codes[j, i])
+            if code in SB40_NONBURNABLE:
+                label = "Nonburnable"
+            elif fields["lfn_init"][j, i] < 0:
+                label = "Burnable inside"
+            else:
+                label = "Burnable outside"
+            ax.add_patch(
+                Rectangle((i, j),
+                          1,
+                          1,
+                          facecolor=colors[label],
+                          edgecolor="white"))
+            ax.text(i + 0.5,
+                    j + 0.5,
+                    str(code),
+                    ha="center",
+                    va="center",
+                    fontsize=13)
+    ax.set(aspect="equal",
+           title="SB40 fuel codes at perimeter activation (8 s)",
+           xlim=(nx // 2 - 6, nx // 2 + 6),
+           ylim=(ny // 2 - 6, ny // 2 + 6))
+    ax.set_axis_off()
+    ax.legend(handles=[
+        Rectangle((0, 0), 1, 1, color=color, label=label)
+        for label, color in colors.items()
+    ],
+              loc="upper center",
+              bbox_to_anchor=(0.5, 0),
+              ncol=3,
+              frameon=False,
+              fontsize=13,
+              handlelength=1,
+              columnspacing=1)
+    save_figure(fig, destination)
+
+
 def main() -> None:
     """Generate documentation figures directly from the current small cases."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -280,6 +339,8 @@ def main() -> None:
     for case in ("circle", "fuels", "terrain"):
         spec = resolve_spec(document, case)
         plot_fuels(spec, args.output_dir / f"{case}_fuels.png")
+    spec = resolve_spec(document, "terrain", configuration="sb40")
+    plot_sb40(spec, args.output_dir / "terrain_sb40.png")
     spec = resolve_spec(document, "terrain", configuration="u3d")
     plot_terrain(spec, args.output_dir / "terrain.png")
     plot_profiles(spec, args.output_dir / "terrain_profile.png")

@@ -33,9 +33,10 @@ namelist choice needs separate coverage. For example, terrain's `u3d` sets
 There are no automatically multiplied option categories or generated names.
 
 Give each configuration a meaningful name and select it explicitly in the
-suite tables. New fuel families or host-specific wind representations belong
-here once the model and generator support them. Do not infer an SB40 `fuel_opt`
-value from the existing crosswalk table. Current native coverage is Anderson.
+suite tables. Keep `fuel_opt`, the generated family and its external codes
+consistent. Native SB40 uses `fuel_opt=2` with the map in
+[`terrain/sb40`](cases.md#native-sb40-fuels). Preserve the input identifiers
+when testing the fuel lookup and nonburnable behavior.
 
 Extend a shared case setting only when it should change every configuration
 that inherits it. Changing duration also changes the generated temperature and

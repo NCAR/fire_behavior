@@ -205,9 +205,16 @@ def _fields(spec: dict[str, Any],
     fuel = spec["inputs"]["fuel"]
     if len(fuel["categories"]) > 1:
         categories = np.asarray(fuel["categories"], dtype=np.float32)
-        strip_index = np.minimum((np.arange(ny) * len(categories)) // ny,
-                                 len(categories) - 1)
-        nfuel = np.broadcast_to(categories[strip_index, None], (ny, nx)).copy()
+        if fuel["strip_axis"] == "diagonal":
+            # Cycle through external codes in each row. Shifting successive
+            # rows distributes the fuel groups across the fire and MPI patches.
+            y, x = np.ogrid[:ny, :nx]
+            nfuel = categories[(x + fuel["row_shift"] * y) % len(categories)]
+        else:
+            strip_index = np.minimum((np.arange(ny) * len(categories)) // ny,
+                                     len(categories) - 1)
+            nfuel = np.broadcast_to(categories[strip_index, None],
+                                    (ny, nx)).copy()
     else:
         nfuel = np.full((ny, nx), fuel["uniform_category"], dtype=np.float32)
 

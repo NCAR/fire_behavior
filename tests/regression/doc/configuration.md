@@ -38,14 +38,14 @@ a group to a subset of the case's supported drivers. Each configuration and
 driver pair belongs to at most one group per case and suite. The rounded
 terrain schedule uses `serial` for standalone and `mpi1` for NUOPC and ESMX.
 The `suites.restart.cases.terrain` selection keeps five layouts for
-the integer-step moisture cases and two for fractional scheduling.
+the integer-step Anderson cases and two for fractional scheduling and SB40.
 
 ```yaml
 terrain:
   - configurations: [restart_time, restart_step]
     executions: [serial, omp4, mpi1, mpi4, hybrid4]
   - configurations: [schedule_03_restart, schedule_rounded_restart,
-                     schedule_nested_restart]
+                     schedule_nested_restart, sb40_restart]
     executions: [serial, hybrid4]
 ```
 
@@ -179,12 +179,12 @@ There is no separate methods file, wind_modes file, category registry, or
 automatic Cartesian product. A short name identifies a scientifically useful
 combination. Add it to a suite only when ongoing coverage is needed.
 
-For example, an eventual SB40 configuration could override the documented fuel
-option and generated categories together. First implement that model support
-and validate its meaning; the existing crosswalk does not establish a native
-SB40 option. Likewise, a future WRF staggering option should use its actual
-namelist name once implemented. UFS mass-centred imports need host-specific
-coverage, not a label that assumes all atmospheric winds are staggered.
+The `sb40` and `sb40_restart` configurations pair `namelist.fire.fuel_opt: 2`
+with `inputs.fuel.family: SB40`. The diagonal pattern selects the external
+category at zero-based index `(x + row_shift * y) % 46`, with `row_shift: 7`.
+The generator writes the original codes to `NFUEL_CAT`. Both configurations
+share the fuel map and moisture controls in YAML. The default Anderson
+configurations continue to use `fuel_opt: 1`.
 
 At present `u10m` and `u3d` change only `wind_vinterp_opt`. Their generated
 files contain both representations. The 3D target is **6.096 m**, below the

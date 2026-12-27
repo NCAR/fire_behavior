@@ -25,7 +25,10 @@
     !  FUEL MODEL 14: no fuel
     ! =============================================================================
 
-    use fuel_mod, only : fuel_t
+    use, intrinsic :: iso_fortran_env, only : REAL64
+
+    use constants_mod, only : CMBCNST
+    use fuel_mod, only : fuel_t, Crosswalk_from_scottburgan_to_anderson
 
     implicit none
 
@@ -36,6 +39,8 @@
     integer, parameter :: N_FUEL_CAT_ANDERSON = 13, NO_FUEL_CAT_ANDERSON = 14
 
     type, extends (fuel_t) :: fuel_anderson_t
+      ! Anderson retains its 1000 h and single live load [US short ton acre-1].
+      real, allocatable :: fgi_1000h(:), fgi_live(:)
       character (len = 80), dimension(N_FUEL_CAT_ANDERSON + 1) :: fuel_name
         ! Canopy
         ! fct: burn out time for canopy fuel, after dry [s]
@@ -51,12 +56,125 @@
         ! fcbr: fuel canopy burn rate (kg/m2/s)
       real, dimension(N_FUEL_CAT_ANDERSON + 1) :: fcbr, fci
     contains
-       procedure, public :: Initialization => Init_anderson_fuel_model
+      procedure :: Resolve_fuel_index => Resolve_anderson_index
+      procedure :: Calc_effective_dead_load => Anderson_dead_load
+      procedure :: Moisture_loads => Anderson_moisture_loads
+      procedure :: Calc_evolving_moisture => Calc_anderson_evolving_moisture
+      procedure :: Calc_combustion_fluxes => Calc_anderson_combustion_fluxes
+      procedure :: Calc_prescribed_moisture => Anderson_prescribed_moisture
+      procedure, public :: Initialization => Init_anderson_fuel_model
     end type fuel_anderson_t
 
   contains
 
-   subroutine Init_anderson_fuel_model (this, fuelmc_c)
+    !---------------
+    pure function Calc_anderson_evolving_moisture (this, k, moisture, fixed_weights) result (return_value)
+
+      implicit none
+
+      class (fuel_anderson_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: moisture(:), fixed_weights(:)
+
+      real :: return_value
+      integer :: slot
+
+      ! Preserve the order of the five default-real contributions, including
+      ! the zero weights for a category with no dry load.
+      return_value = 0.0
+      do slot = 1, this%n_moisture_classes
+        return_value = return_value + fixed_weights(slot) * moisture(slot)
+      end do
+
+    end function Calc_anderson_evolving_moisture
+
+    !---------------
+    pure subroutine Calc_anderson_combustion_fluxes (this, k, moisture, dmass, dt, sensible, water)
+
+      implicit none
+
+      class (fuel_anderson_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: moisture, dt
+      real(REAL64), intent (in) :: dmass
+      real, intent (out) :: sensible
+      real(REAL64), intent (out) :: water
+
+      ! The Anderson table is oven dry. Preserve the default-real sum of
+      ! moisture and combustion water before multiplying by the dry mass rate.
+      sensible = (dmass / dt) * CMBCNST
+      water = (moisture + 0.56) * (dmass / dt)
+
+    end subroutine Calc_anderson_combustion_fluxes
+
+    !---------------
+
+    pure function Resolve_anderson_index (this, external_code) result (return_value)
+
+      implicit none
+
+      class (fuel_anderson_t), intent (in) :: this
+      integer, intent (in) :: external_code
+
+      integer :: return_value
+
+      ! Preserve the legacy crosswalk when Anderson is explicitly selected.
+      select case (external_code)
+        case (14, 91, 92, 93, 98, 99)
+          return_value = this%no_fuel_cat
+        case default
+          return_value = Crosswalk_from_scottburgan_to_anderson (external_code)
+      end select
+
+    end function Resolve_anderson_index
+
+    pure function Anderson_dead_load (this, k, mc_live) result (return_value)
+
+      implicit none
+
+      class (fuel_anderson_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: mc_live
+
+      real :: return_value
+
+      ! The table is already oven dry [kg m-2]. Anderson has no curing transfer.
+      return_value = this%fgi(k)
+
+    end function Anderson_dead_load
+
+    pure function Anderson_moisture_loads (this, k, mc_live) result (return_value)
+
+      implicit none
+
+      class (fuel_anderson_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: mc_live
+
+      real :: return_value(this%n_moisture_classes)
+
+      ! Fixed class weights are independent of the live moisture history.
+      return_value = [this%fgi_1h(k), this%fgi_10h(k), this%fgi_100h(k), this%fgi_1000h(k), this%fgi_live(k)]
+
+    end function Anderson_moisture_loads
+
+    pure function Anderson_prescribed_moisture (this, k, moisture) result (return_value)
+
+      implicit none
+
+      class (fuel_anderson_t), intent (in) :: this
+      integer, intent (in) :: k
+      real, intent (in) :: moisture(:)
+
+      real :: return_value
+
+      ! Prescribed Anderson moisture is the configured dead value for all rows.
+      ! Only the evolving model uses the five normalized class weights.
+      return_value = moisture(1)
+
+    end function Anderson_prescribed_moisture
+
+    subroutine Init_anderson_fuel_model (this, fuelmc_c)
 
       implicit none
 

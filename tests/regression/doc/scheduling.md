@@ -21,15 +21,16 @@ The `pr` suite uses `schedule_rounded` to exercise normalization of the
 six-digit timestep during standalone and coupled integration. Each driver runs
 once. The standalone serial run supplies the reference for the one-rank MPI
 runs of NUOPC and ESMX. Each of the three rounded runs also has a stored
-reference for its own driver. The 36 integer-step runs retain their original
-coverage across serial, OpenMP, MPI and hybrid layouts.
+reference for its own driver. The 36 integer-step Anderson runs retain their
+coverage across serial, OpenMP, MPI and hybrid layouts. Four additional
+integer-step runs use [native SB40](cases.md#native-sb40-fuels).
 
 The `restart` suite exercises all three fractional schedules in standalone
 `serial` and `hybrid4` runs. Each case compares an uninterrupted run with a
 three-segment chain. The hybrid run uses four MPI ranks and four OpenMP
-threads per rank. Integer-step cases retain all five standalone restart
-layouts. These tests establish restart continuity only for the standalone
-driver.
+threads per rank. Integer-step Anderson cases retain all five standalone
+restart layouts. SB40 uses `serial` and `hybrid4`. These tests establish restart
+continuity only for the standalone driver.
 
 The existing `circle/restart_prescribed` configuration also checks legacy
 idealized checkpoints without `clock_seconds`, `clock_steps`, and `interval_atm`.
@@ -54,8 +55,9 @@ Acceptance requires the exact history-file inventory, forcing temperature and
 humidity from the correct record at every output, existing physical checks,
 layout/driver comparisons, and bitwise checkpoint comparisons. Restart splits
 include times between output and atmospheric events. Historical comparisons
-cover all 39 continuous cases. The 21 restart cases use the uninterrupted run
-from the same build as their reference, including all six fractional cases.
+require entries for all 43 continuous cases. All 23 restart cases, including the
+six fractional cases, use the uninterrupted run from the same build as their
+reference.
 
 `fire_clock_unit` checks seven-day event counts, exact event timestamps, leap-day
 rollover, subsecond resolution at long elapsed times, independent output/restart

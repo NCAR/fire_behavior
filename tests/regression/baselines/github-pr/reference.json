@@ -1,10 +1,14 @@
 {
   "source": {
-    "revision": "20997ee37ba6ed953decabb371653453b6d63614",
+    "revision": "0d1d331ae89bc0ee0fd0b1c3291a031a37409705",
     "changes": ""
   },
   "approval": "approved",
   "cases": {
+    "esmx_terrain_sb40_small_mpi4": {
+      "directory": "esmx_terrain_sb40_small_mpi4",
+      "settings": "esmx_terrain_sb40_small_mpi4/settings.json"
+    },
     "esmx_terrain_schedule_rounded_small_mpi1": {
       "directory": "esmx_terrain_schedule_rounded_small_mpi1",
       "settings": "esmx_terrain_schedule_rounded_small_mpi1/settings.json"
@@ -32,6 +36,10 @@
     "esmx_terrain_u3d_small_mpi4": {
       "directory": "esmx_terrain_u3d_small_mpi4",
       "settings": "esmx_terrain_u3d_small_mpi4/settings.json"
+    },
+    "nuopc_terrain_sb40_small_mpi4": {
+      "directory": "nuopc_terrain_sb40_small_mpi4",
+      "settings": "nuopc_terrain_sb40_small_mpi4/settings.json"
     },
     "nuopc_terrain_schedule_rounded_small_mpi1": {
       "directory": "nuopc_terrain_schedule_rounded_small_mpi1",
@@ -109,6 +117,14 @@
       "directory": "standalone_fuels_base_small_serial",
       "settings": "standalone_fuels_base_small_serial/settings.json"
     },
+    "standalone_terrain_sb40_small_hybrid4": {
+      "directory": "standalone_terrain_sb40_small_hybrid4",
+      "settings": "standalone_terrain_sb40_small_hybrid4/settings.json"
+    },
+    "standalone_terrain_sb40_small_serial": {
+      "directory": "standalone_terrain_sb40_small_serial",
+      "settings": "standalone_terrain_sb40_small_serial/settings.json"
+    },
     "standalone_terrain_schedule_rounded_small_serial": {
       "directory": "standalone_terrain_schedule_rounded_small_serial",
       "settings": "standalone_terrain_schedule_rounded_small_serial/settings.json"
@@ -163,6 +179,13 @@
     }
   },
   "checksums": {
+    "esmx_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:24.nc": "4ef3f1e3c4c6b16054fa9fab067f898dc2f5c5e0b756e897669cf3334692297c",
+    "esmx_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:00.nc": "f3d10bd28450480f0c1d8f9adc5c8bddf485901c609bc1e5c06359c77e1c99cf",
+    "esmx_terrain_sb40_small_mpi4/settings.json": "1794a10c58f923e154bf0058ce6a8fbfce523f81685aeabf2d3ab8d4230cf614",
+    "esmx_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:12.nc": "5b1df6ed206c3a44d1aad8a35efd93b6456ae95c21476b9f2e64463f0382e81e",
+    "esmx_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:01:00.nc": "15da39af4afd4541c15a7fbe26bc3edac8c07dbbd28ab78acfec515588650e71",
+    "esmx_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:48.nc": "5ec4c27ee854404dafdfdfbf815a0b961d55e4713d1084ebdc9b4939f36122b3",
+    "esmx_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:36.nc": "689572a77509ee8b766bd0f615f75b888048b144706acd2c53d57507d5cd395b",
     "esmx_terrain_schedule_rounded_small_mpi1/fire_output_2020-01-01_00:00:24.nc": "731207fccdec266e6a048ed44e0f1aed6c5d00f144bc729b8c8e4ddf3376277a",
     "esmx_terrain_schedule_rounded_small_mpi1/fire_output_2020-01-01_00:00:00.nc": "71078d148355384d60b8f16468a429784f70f65b61d41a69dc3e6f31c2257155",
     "esmx_terrain_schedule_rounded_small_mpi1/settings.json": "e1be18cb5be2413f7583af7ace64c918c4a4d89fba4275af7943fc0e7c20613a",
@@ -189,6 +212,13 @@
     "esmx_terrain_u3d_small_mpi4/fire_output_2020-01-01_00:00:00.nc": "a4cc942ef30d986c3f6e98b137627e14cc225d8c259e480a61d757cc2b5a4966",
     "esmx_terrain_u3d_small_mpi4/settings.json": "1fc76e05a6475571aa706687842d6c54d472fa9de5ce0665f16dc10c316419b5",
     "esmx_terrain_u3d_small_mpi4/fire_output_2020-01-01_00:01:00.nc": "8971a0a51bd5431465d953a8f19d1857cdcb9f3590d491c79e2e75649ba904da",
+    "nuopc_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:24.nc": "4ef3f1e3c4c6b16054fa9fab067f898dc2f5c5e0b756e897669cf3334692297c",
+    "nuopc_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:00.nc": "f3d10bd28450480f0c1d8f9adc5c8bddf485901c609bc1e5c06359c77e1c99cf",
+    "nuopc_terrain_sb40_small_mpi4/settings.json": "1794a10c58f923e154bf0058ce6a8fbfce523f81685aeabf2d3ab8d4230cf614",
+    "nuopc_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:12.nc": "5b1df6ed206c3a44d1aad8a35efd93b6456ae95c21476b9f2e64463f0382e81e",
+    "nuopc_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:01:00.nc": "15da39af4afd4541c15a7fbe26bc3edac8c07dbbd28ab78acfec515588650e71",
+    "nuopc_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:48.nc": "5ec4c27ee854404dafdfdfbf815a0b961d55e4713d1084ebdc9b4939f36122b3",
+    "nuopc_terrain_sb40_small_mpi4/fire_output_2020-01-01_00:00:36.nc": "689572a77509ee8b766bd0f615f75b888048b144706acd2c53d57507d5cd395b",
     "nuopc_terrain_schedule_rounded_small_mpi1/fire_output_2020-01-01_00:00:24.nc": "731207fccdec266e6a048ed44e0f1aed6c5d00f144bc729b8c8e4ddf3376277a",
     "nuopc_terrain_schedule_rounded_small_mpi1/fire_output_2020-01-01_00:00:00.nc": "71078d148355384d60b8f16468a429784f70f65b61d41a69dc3e6f31c2257155",
     "nuopc_terrain_schedule_rounded_small_mpi1/settings.json": "e1be18cb5be2413f7583af7ace64c918c4a4d89fba4275af7943fc0e7c20613a",
@@ -251,6 +281,20 @@
     "standalone_fuels_base_small_serial/fire_output_2020-01-01_00:00:00.nc": "f715483836ca8a2ea828a1294391016f513628a5ea62546a068ad93d14c57e4c",
     "standalone_fuels_base_small_serial/settings.json": "37cd7d530f88836c8fda3959ff8c6cbe48ee216877214e57e099faf1b870de65",
     "standalone_fuels_base_small_serial/fire_output_2020-01-01_00:01:00.nc": "a4022bd28da072d18af5a0afd3ae8e560034281dc308a3161495b5d75997915c",
+    "standalone_terrain_sb40_small_hybrid4/fire_output_2020-01-01_00:00:24.nc": "9744cdadd0b16ddbde781bdb192189137c2214077e7a00b34945a1d3a2cbeecd",
+    "standalone_terrain_sb40_small_hybrid4/fire_output_2020-01-01_00:00:00.nc": "66af34760a57306aeb70f970b33ccd9307ed22e8b72dcb9a82b2e494aaae5348",
+    "standalone_terrain_sb40_small_hybrid4/settings.json": "1794a10c58f923e154bf0058ce6a8fbfce523f81685aeabf2d3ab8d4230cf614",
+    "standalone_terrain_sb40_small_hybrid4/fire_output_2020-01-01_00:00:12.nc": "89de87a8de342f5bc6175f71733c489038781ce6e9723f1d9d840d8df68d37e0",
+    "standalone_terrain_sb40_small_hybrid4/fire_output_2020-01-01_00:01:00.nc": "0d2cd171464946800e1dcdad71f7c27a56a9914fe6948726a0d222091fb1bcfd",
+    "standalone_terrain_sb40_small_hybrid4/fire_output_2020-01-01_00:00:48.nc": "8c0f477267bb29876662cf70b969b8ea53a740a33f52264e21e0099b16b866e9",
+    "standalone_terrain_sb40_small_hybrid4/fire_output_2020-01-01_00:00:36.nc": "fa7b79e2c0e062de0ebeaf3a90a8b3e03235145037d40d5db642f2760c789cf2",
+    "standalone_terrain_sb40_small_serial/fire_output_2020-01-01_00:00:24.nc": "9744cdadd0b16ddbde781bdb192189137c2214077e7a00b34945a1d3a2cbeecd",
+    "standalone_terrain_sb40_small_serial/fire_output_2020-01-01_00:00:00.nc": "66af34760a57306aeb70f970b33ccd9307ed22e8b72dcb9a82b2e494aaae5348",
+    "standalone_terrain_sb40_small_serial/settings.json": "1794a10c58f923e154bf0058ce6a8fbfce523f81685aeabf2d3ab8d4230cf614",
+    "standalone_terrain_sb40_small_serial/fire_output_2020-01-01_00:00:12.nc": "89de87a8de342f5bc6175f71733c489038781ce6e9723f1d9d840d8df68d37e0",
+    "standalone_terrain_sb40_small_serial/fire_output_2020-01-01_00:01:00.nc": "0d2cd171464946800e1dcdad71f7c27a56a9914fe6948726a0d222091fb1bcfd",
+    "standalone_terrain_sb40_small_serial/fire_output_2020-01-01_00:00:48.nc": "8c0f477267bb29876662cf70b969b8ea53a740a33f52264e21e0099b16b866e9",
+    "standalone_terrain_sb40_small_serial/fire_output_2020-01-01_00:00:36.nc": "fa7b79e2c0e062de0ebeaf3a90a8b3e03235145037d40d5db642f2760c789cf2",
     "standalone_terrain_schedule_rounded_small_serial/fire_output_2020-01-01_00:00:24.nc": "26450858efceff4ed0a4eb905cfddabd3fb4de655b79e958951575f19725b3ee",
     "standalone_terrain_schedule_rounded_small_serial/fire_output_2020-01-01_00:00:00.nc": "bd2b0dca47cb9309c15dec08bfb731983105cbdadc6a400c9f2c9810782ce61f",
     "standalone_terrain_schedule_rounded_small_serial/settings.json": "e1be18cb5be2413f7583af7ace64c918c4a4d89fba4275af7943fc0e7c20613a",

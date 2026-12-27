@@ -53,13 +53,12 @@ difference between one `compile.sh` call and the complete four-build matrix.
 
 ## Scope and acceptance
 
-The three cases are `circle`, `fuels`, and `terrain`. Terrain has `u10m` and
-`u3d` configurations, with both wind representations in its generated inputs.
-The `small` scale integrates for 60 s on a 72 × 72 fire grid at 100 m spacing
+The three cases are `circle`, `fuels`, and `terrain`. Terrain uses
+10 m winds or 3D profiles for Anderson and 10 m winds for native SB40.
+By default the `small` scale integrates for 60 s on a 72 × 72 fire grid at 100 m spacing
 with a 4 s timestep. Terrain also runs through NUOPC and ESMX with MPI and
-hybrid MPI/OpenMP. The rounded fractional timestep extends the complete
-PR matrix to 39 runs and 42 execution comparisons. All 39 runs have
-approved historical references. See the
+hybrid MPI/OpenMP. The PR matrix includes 39 Anderson and four SB40 runs.
+A complete reference needs all 43 runs. See the
 [YAML configuration guide](doc/configuration.md) for exact namelist options,
 configuration names, and the `large` scale.
 GNU `Strict` builds select the shared `github-pr` baseline by default.
@@ -78,10 +77,10 @@ regression acceptance.
 The standalone and coupled pathways map 3D profiles horizontally before
 sampling winds at 6.096 m. Standalone bilinear interpolation uses double
 precision for weights and summation. The PR suite keeps `fire_upwinding=9`
-and checks the 60 s endpoint for reference cases. The rounded timestep case checks
-every scheduled output through 72 s. Longer-run experiments remain
-separate diagnostics, documented in the
-[validation history](doc/validation.md), rather than additional PR-suite gates.
+and checks the 60 s endpoint for the integer-step Anderson cases. SB40
+checks every 12 s through 60 s. The rounded timestep case checks every
+scheduled output through 72 s. Longer-run experiments remain
+separate diagnostics in the [validation history](doc/validation.md).
 
 The original tests are preserved in [tests/legacy](../legacy/README.md), including
 `testx`, whose ESMX_Data feedback configuration is not replaced by the generated
@@ -103,18 +102,24 @@ when its diagnostic and absence of output match the specified condition.
 
 ### PR checks
 
-The `pr` suite runs 36 integer-step cases and three fractional-step cases,
-one per driver. With the approved reference selected, the suite performs 39
-historical comparisons in addition to 28 layout and 14 cross-driver comparisons.
+The `pr` suite runs 40 integer-step cases and three fractional-step cases,
+one fractional case per driver. With a complete approved reference, the suite
+performs 43 historical, 29 layout and 16 cross-driver comparisons.
 The fractional cases also check exact output times and forcing records.
 
 | Build | Fortran unit checks | Python harness invocation | Model runs | Total CTests |
 | --- | ---: | ---: | ---: | ---: |
-| Serial | 89 | 1 | 5 | 95 |
-| OpenMP | 89 | 1 | 8 | 98 |
-| MPI | 90 | 1 | 18 | 109 |
-| Hybrid | 90 | 1 | 8 | 99 |
-| **Total** | **358** | **4** | **39** | **401** |
+| Serial | 95 | 1 | 6 | 102 |
+| OpenMP | 95 | 1 | 8 | 104 |
+| MPI | 98 | 1 | 20 | 119 |
+| Hybrid | 98 | 1 | 9 | 108 |
+| **Total** | **386** | **4** | **43** | **433** |
+
+The [SB40 terrain case](doc/cases.md#native-sb40-fuels) runs in standalone
+serial and hybrid mode and on four MPI ranks with NUOPC and ESMX. It checks
+heat release, fuel codes and evolving moisture. Native SB40 unit checks
+exercise category mapping, curing, component moisture, spread, heat release,
+and collective rejection of invalid maps.
 
 Fortran checks cover timing, namelists, moisture initialization and validity,
 extinction, perimeter activation, tiling, interpolation, and numerical precision.
@@ -123,29 +128,30 @@ accumulation/reset.
 
 ### Restart checks
 
-The `restart` suite contains 21 case-level tests, 48 moisture-initialization
+The `restart` suite contains 23 case-level tests, 48 moisture-initialization
 unit invocations (12 per build) and four Python harness invocations, for
-**73 CTests**. The unit and Python checks also run in `pr`.
+**75 CTests**. The unit and Python checks also run in `pr`.
 
-The 21 cases make **142 model invocations**. These include 21 uninterrupted
-runs, 68 chain segments, 30 moisture-loading probes, five idealized legacy-clock
+The 23 cases make **150 model invocations**. These include 23 uninterrupted
+runs, 72 chain segments, 32 moisture-loading probes, five idealized legacy-clock
 resumes, 14 rejected schedule or clock probes, two runs with extra atmospheric
 records and two runs ending between events. The probes retain separate
 diagnostics and reports.
 
-The cases check **542 checkpoint files** against the expected field inventory,
+The cases check **602 checkpoint files** against the expected field inventory,
 finite state, REAL64 fuel storage, clock, perimeter state and moisture lifecycle.
-The original 15 cases check 450 files across five layouts. Six fractional cases
-add 92 files. Each of the serial and hybrid layouts checks uninterrupted and
-segmented sets of 8, 9 and 6 checkpoints.
+The 15 integer-step Anderson cases check 450 files across five layouts.
+Two SB40 cases add 60 files. Six fractional cases add 92 files. For the
+fractional cases, serial and hybrid each check uninterrupted and segmented
+sets of 8, 9 and 6 checkpoints.
 Final fuel state must contain a signal that would be lost with REAL32 storage.
 Moisture bounds `(0,1)` describe these dry-forcing cases, not a general model bound.
 
-The **399 continuity file comparisons** check 128 output files and 271
+The **441 continuity file comparisons** check 140 output files and 301
 checkpoints. Five accepted moisture-legacy checkpoints and 40 idealized
-legacy-clock checkpoints add 45 comparisons, for **444 comparisons** overall.
+legacy-clock checkpoints add 45 comparisons, for **486 comparisons** overall.
 Checkpoint physical state is compared exactly; regular output retains its
-existing field policies. Independent execution-layout comparisons total 15.
+existing field policies. Independent execution-layout comparisons total 16.
 See [restart continuity](doc/restart.md) and [fractional event
 schedules](doc/scheduling.md) for the schedules and schema assumptions.
 

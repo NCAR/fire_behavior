@@ -6,7 +6,8 @@
     use namelist_mod, only : namelist_t
     use stderrout_mod, only : Print_message, Stop_simulation
 
-    use fuel_mod, only : FUEL_ANDERSON
+    use fuel_mod, only : FUEL_ANDERSON, FUEL_SCOTT_BURGAN, Prescribed_moisture
+    use fuel_scott_burgan_mod, only : fuel_scott_burgan_t
     use fuel_anderson_mod, only : fuel_anderson_t
 
     use ros_mod, only : ROS_WRFFIRE
@@ -33,7 +34,7 @@
 
       implicit none
 
-      type (state_fire_t) :: grid
+      type (state_fire_t), intent (in out) :: grid
       type (namelist_t), intent(in) :: config_flags
 
       integer :: ij
@@ -47,11 +48,18 @@
         case (FUEL_ANDERSON)
           allocate (fuel_anderson_t::grid%fuels)
 
+        case (FUEL_SCOTT_BURGAN)
+          allocate (fuel_scott_burgan_t::grid%fuels)
+
         case default
           call Stop_simulation ('The selected fuel_opt does not exist')
       end select
       call grid%fuels%Initialization (config_flags%fuelmc_c)
-      call grid%Init_fuel_vars ()
+      ! Resolve only owned cells before any lookup of fuel or moisture data.
+      call grid%fuels%Resolve_fuel_indices (grid%ifms, grid%ifme, grid%jfms, grid%jfme, grid%num_tiles, &
+          grid%i_start, grid%i_end, grid%j_start, grid%j_end, grid%nfuel_cat, grid%fuel_index, grid%cart_comm)
+      call grid%Init_fuel_vars (Prescribed_moisture (config_flags%fuelmc_g, config_flags%fuelmc_g_live, &
+          config_flags%fuelmc_g_woody))
 
         ! FMC model
       select case (config_flags%fmc_opt)
@@ -62,7 +70,7 @@
           call Stop_simulation ('The selected fmc_param does not exist')
       end select
       if (config_flags%fmoist_run) call grid%fmc_param%Init (grid%fuels, config_flags%fuelmc_g, config_flags%fuelmc_g_live, grid%ifms, &
-          grid%ifme, grid%jfms, grid%jfme, grid%itimestep, grid%dt)
+          grid%ifme, grid%jfms, grid%jfme, grid%itimestep, grid%dt, config_flags%fuelmc_g_woody)
 
         ! Rate of spread parameterization
       select case (config_flags%ros_opt)
@@ -72,7 +80,9 @@
         case default
           call Stop_simulation ('The selected ros_opt does not exist')
       end select
-      call grid%ros_param%Init (grid%ifms, grid%ifme, grid%jfms, grid%jfme)
+      call grid%ros_param%Init (grid%ifms, grid%ifme, grid%jfms, grid%jfme, &
+          fuelmc_g_live=config_flags%fuelmc_g_live, fuelmc_g_woody=config_flags%fuelmc_g_woody, &
+          fuelmc_g=config_flags%fuelmc_g)
 
       !$OMP PARALLEL DO   &
       !$OMP PRIVATE (ij)
@@ -85,8 +95,8 @@
             grid%jfds, grid%jfde, grid%i_start(ij), grid%i_end(ij), grid%j_start(ij), grid%j_end(ij), &
             grid%tign_g)
 
-        call grid%ros_param%Set_params (grid%ifms, grid%ifme, grid%jfms, grid%jfme, grid%i_start(ij), grid%i_end(ij), &
-            grid%j_start(ij), grid%j_end(ij), grid%fuels, grid%nfuel_cat, grid%fmc_g)
+        call grid%ros_param%Set_prescribed_params (grid%ifms, grid%ifme, grid%jfms, grid%jfme, grid%i_start(ij), grid%i_end(ij), &
+            grid%j_start(ij), grid%j_end(ij), grid%fuels, grid%fuel_index, grid%fmc_g)
       end do
       !$OMP END PARALLEL DO
 
@@ -111,7 +121,7 @@
           grid%i_start, grid%i_end, grid%j_start, &
           grid%j_end, grid%num_tiles, grid%fire_rain, grid%fire_t2, grid%fire_q2, grid%fire_psfc, &
           grid%fire_rain_old, grid%fire_t2_old, grid%fire_q2_old, grid%fire_psfc_old, grid%fire_rh_fire, config_flags%fuelmc_g, &
-          grid%fmc_g, grid%nfuel_cat, grid%fuels, grid%ros_param)
+          grid%fmc_g, grid%fuel_index, grid%fuels, grid%ros_param)
 
       call Advance_fire_model (config_flags, grid)
 

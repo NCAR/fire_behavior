@@ -7,6 +7,7 @@ program fuel_precision_unit
   ! isolate the moisture dependence of sensible and latent heat release.
 
   use, intrinsic :: iso_fortran_env, only : REAL64
+  use fuel_anderson_mod, only : fuel_anderson_t
   use state_mod, only : state_fire_t
   use level_set_mod, only : Calc_fuel_left
   use fire_physics_mod, only : Calc_fire_fluxes
@@ -75,11 +76,14 @@ program fuel_precision_unit
     real(REAL64) :: consumed_fraction(3,1)
     real, parameter :: expected_latent(2) = [175000.0, 206250.0]
 
-    allocate (grid%fmc_g(3,1))
+    allocate (fuel_anderson_t :: grid%fuels)
+    allocate (grid%fmc_g(3,1), grid%fuel_index(3,1))
+    grid%fuel_index = 1
     grid%fmc_g(:,1) = [0.0, 0.10, 0.10]
     load(:,1) = [1.0, 1.0, 0.0]
     consumed_fraction = 0.25_REAL64
-    call Calc_fire_fluxes (2.0, grid, 1,3,1,1, 1,3,1,1, 1,3,1,1, load, consumed_fraction, sensible, latent)
+    call Calc_fire_fluxes (2.0, grid%fuels, 1, 3, 1, 1, 1, 3, 1, 1, grid%fuel_index, grid%fmc_g, &
+        load, consumed_fraction, sensible, latent)
 
     if (any(sensible(1:2,1) /= 2179125.0)) error stop 'sensible heat differs at fixed dry consumption'
     ! Allow rounding in the default-real sum of the two water contributions.

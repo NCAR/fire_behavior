@@ -13,12 +13,14 @@ scientific options within each case; see [configuration.md](configuration.md).
 | `fuels` | Line ignition, twelve fuel categories, nearest interpolation |
 | `terrain` / `u10m` | Terrain, twelve fuel strips, delayed observed perimeter, varying moisture, terrain-dependent 10 m winds |
 | `terrain` / `u3d` | Same terrain experiment with a terrain-dependent vertical wind profile |
+| `terrain` / `sb40` | Native SB40, partial herbaceous curing, evolving moisture and 10 m winds |
+| `terrain` / `sb40_restart` | Same fuel map with 12 s atmospheric records and a restart at 28 s |
 | `circle` / `restart_prescribed` | Same circle geometry with prescribed moisture and a restart at 28 s |
 | `terrain` / `restart_time`, `restart_step` | Same terrain geometry and 10 m winds with restart chains bracketing perimeter activation and moisture updates |
 
 The restart configurations use different output, atmospheric, and moisture
 cadences. Their [schedule table](restart.md) supplements the geometry figures
-below. Existing `quick`, `pr`, and `full` selections retain their settings.
+below. The `quick` and `full` suites retain their Anderson selections.
 
 The shared configuration uses a 72 x 72 fire grid, 100 m spacing, 4 s timesteps,
 and 60 s integrations. NUOPC and ESMX run both terrain wind configurations with generated
@@ -124,11 +126,10 @@ Both terrain wind configurations use a 1600 m base elevation, 150 m sinusoidal a
 6 km wavelengths in x and y. The supplied 500 m observed perimeter becomes
 active at 8 s. The initial saved state is checked for inactivity.
 
-![Fuel strips shared by terrain configurations](figures/terrain_fuels.png)
+![Anderson fuel strips for terrain](figures/terrain_fuels.png)
 
-The terrain configurations share the twelve fuel strips shown above, with moisture
-updated each fire timestep. The terrain configurations differ in their selected
-wind representation, not fuel or ignition geometry.
+The Anderson `u10m` and `u3d` configurations use the same twelve fuel strips
+and update moisture each fire timestep.
 
 ![Unscaled U and V profiles and the 6.096 m sampling height](figures/terrain_profile.png)
 
@@ -139,7 +140,31 @@ shows the surface-profile range for configured z0 = 0.05 to 0.25 m. The terrain
 factor multiplies every level. `u10m` instead uses U10 = V10 = 10 m/s times
 the terrain factor and applies fuel-dependent wind adjustment in the model.
 
+### Native SB40 fuels
+
+![Central 12 × 12 cells with external SB40 codes and perimeter coverage](figures/terrain_sb40.png)
+
+Each row cycles through 40 burnable models and six nonburnable codes.
+Offsetting successive rows by seven positions places every code inside the
+500 m perimeter. The figure shows the central 12 × 12 cells. Shading identifies
+burnable cell centers inside and outside the perimeter and all nonburnable
+cells. These inputs exercise fuel lookup and heat release across the grid.
+
+Both SB40 configurations use `fuel_opt=2` and 10 m winds. Live herbaceous
+moisture of 0.75 kg/kg gives 50% curing in dynamic models. Live woody moisture
+is 0.60 kg/kg so a fallback to the 0.90 kg/kg default is detectable in the
+sixth checkpoint class. With `fmoist_run=true`, the fuel moisture model initializes at
+4 s and runs again at 20, 36 and 52 s. Moisture can stay constant when its
+previous value lies between the wetting and drying equilibria. Both cases
+save history every 12 s through
+60 s. The continuous case reads forcing every 4 s. The standalone restart case
+reads forcing every 12 s and resumes at 28 s, between records and moisture
+updates. Each restart comparison uses its own uninterrupted control.
+
 ## Shared schedules and controls
+
+The table gives the defaults. The SB40, [restart](restart.md) and
+[fractional](scheduling.md) configurations override selected intervals.
 
 | Setting | `small` scale | `large` scale |
 | --- | --- | --- |
@@ -147,7 +172,7 @@ the terrain factor and applies fuel-dependent wind adjustment in the model.
 | Duration and timestep | 60 s, 4 s | 3600 s, 2 s |
 | Saved times | 0 and 60 s | 0, 900, 1800, 2700, 3600 s |
 | Atmospheric interval | 4 s | 60 s |
-| Suites selecting this scale | `quick`, `pr` | `full` |
+| Suites selecting this scale | `quick`, `pr`, `restart` | `full` |
 | Selected numerical pairs | `(9,4)` | `(9,4)` and `(2,4)` |
 
 The default `fire_upwinding=9` selects hybrid WENO5/ENO1, with fifth-order

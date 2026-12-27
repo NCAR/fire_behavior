@@ -989,13 +989,8 @@ module fire_behavior_nuopc
         grid%uf(grid%ifps:grid%ifpe, grid%jfps:grid%jfpe) = ptr_u10(clb(1):cub(1),clb(2):cub(2))
         grid%vf(grid%ifps:grid%ifpe, grid%jfps:grid%jfpe) = ptr_v10(clb(1):cub(1),clb(2):cub(2))
 
-        ! Apply the fuel wind adjustment after both arrays use fire-grid indices.
-        do j = grid%jfps, grid%jfpe
-          do i = grid%ifps, grid%ifpe
-            grid%uf(i,j) = grid%fuels%waf(int(grid%nfuel_cat(i,j))) * grid%uf(i,j)
-            grid%vf(i,j) = grid%fuels%waf(int(grid%nfuel_cat(i,j))) * grid%vf(i,j)
-          end do
-        end do
+        ! Apply the same resolved fuel rows as the standalone 10 m wind path.
+        call grid%Apply_wafs ()
       case default
         call Stop_simulation ('Error: wrong wind_vinterp_opt')
 

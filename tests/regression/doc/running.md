@@ -38,8 +38,8 @@ With direct CMake, `-DCFBM_REFERENCE=AUTO` selects this build-type default,
 `-DCFBM_REFERENCE=/absolute/directory` overrides it, and
 `-DCFBM_REFERENCE:STRING=` disables historical comparison. `compile.sh` resets
 this selection on every invocation, so a cached override does not carry over
-when the command changes. The bundled reference covers all 39 small `pr` cases,
-including the three rounded-timestep runs. The larger suite
+when the command changes. The complete small `pr` suite requires 39 Anderson and
+four SB40 entries for historical comparison. The larger suite
 `full` needs its own reference or an intentional `--no-reference` run.
 
 ### Coupled hybrid runs
@@ -54,9 +54,10 @@ per rank, use at least 16 allocated CPUs and a separate build directory:
     --prefix="$PWD/install/hybrid-strict"
 ```
 
-This selects four standalone cases and four coupled terrain cases for a total
-of eight runs. The complete four-build PR matrix has 39 runs and 42 cross-execution
-comparisons. The shared `github-pr` reference covers every run in that matrix.
+This selects five standalone cases and four coupled terrain cases for a total
+of nine runs. The complete four-build PR matrix has 43 runs and 45
+cross-execution comparisons. A missing historical entry fails a run with
+the reference selected.
 
 ## Run a suite
 
@@ -348,8 +349,9 @@ it, then resubmit. Avoid concurrent submissions of the same commit/date.
 
 The job clones the local repository, checks out the revision present when the
 job starts, loads `env/derecho/gnu-12.2.0`, and builds four Strict configurations.
-The `pr` suite includes unit checks, 39 model runs, 42 cross-execution comparisons and
-39 comparisons against the approved `github-pr` baseline. The environment uses
+The `pr` suite runs unit checks, 43 integrations and 45 cross-execution
+comparisons. Historical checks require 43 entries in the approved `github-pr`
+baseline. The environment uses
 GNU 12.2, Cray MPICH 8.1.25, NetCDF 4.9.2, ESMF 8.5.0, and shared NPL Python.
 The build loop calls `compile.sh` once per configuration; each call builds only
 that configuration. After all four builds finish, one suite invocation selects

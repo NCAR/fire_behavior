@@ -3,11 +3,14 @@
 
     use, intrinsic :: iso_fortran_env, only : REAL64
 
-    use constants_mod, only : XLV, CMBCNST
+    use constants_mod, only : XLV
+    use fuel_mod, only : fuel_t
     use state_mod, only: state_fire_t
     use namelist_mod, only: namelist_t
     use emis_mod, only : EMIS_WRFFIRE, EMIS_FMC_PM2P5
     use stderrout_mod, only : Stop_simulation
+
+    implicit none
 
     private
 
@@ -18,31 +21,31 @@
 
   contains
 
-    subroutine Calc_fire_fluxes (dt, grid, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
-      iffs, iffe, jffs, jffe, fuel_load_g, fuel_frac_burnt_dt, grnhft, grnqft)
+    !---------------
+    subroutine Calc_fire_fluxes (dt, fuels, ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, &
+        fuel_index, fmc_g, fuel_load_g, fuel_frac_burnt_dt, grnhft, grnqft)
 
       implicit none
 
-      type (state_fire_t), target :: grid
-      real, intent(in) :: dt
-      integer, intent(in) :: ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme, iffs, iffe, jffs, jffe
-      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_load_g
+      real, intent (in) :: dt
+      class (fuel_t), intent (in) :: fuels
+      integer, intent (in) :: ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte
+      integer, dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_index
+      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: fmc_g, fuel_load_g
       real(REAL64), dimension(ifms:ifme, jfms:jfme), intent (in) :: fuel_frac_burnt_dt
-      real, dimension(ifms:ifme, jfms:jfme), intent (out) :: grnhft, grnqft
+      real, dimension(ifms:ifme, jfms:jfme), intent (in out) :: grnhft, grnqft
 
       integer :: i, j
-      real(REAL64) :: dmass
+      real(REAL64) :: dmass, water
 
+      ! Only this tile's fluxes [W m-2] are overwritten. Retain the precision
+      ! of the consumed dry mass [kg m-2] and water flux [kg m-2 s-1] until
+      ! conversion to the atmospheric coupling fields.
       do j = jfts, jfte
         do i = ifts, ifte
-          ! Surface dry fuel mass consumed during this fire step [kg m-2]
           dmass = fuel_load_g(i, j) * fuel_frac_burnt_dt(i, j)
-
-          ! Sensible heat released by dry fuel combustion [W m-2]
-          grnhft(i, j) = (dmass / dt) * CMBCNST
-
-          ! Latent heat from fuel moisture and combustion water [W m-2]
-          grnqft(i, j) = (grid%fmc_g(i, j) + 0.56) * (dmass / dt) * XLV
+          call fuels%Calc_combustion_fluxes (fuel_index(i, j), fmc_g(i, j), dmass, dt, grnhft(i, j), water)
+          grnqft(i, j) = real (water * XLV)
         end do
       end do
 

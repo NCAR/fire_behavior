@@ -30,7 +30,7 @@ import numpy as np
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE_ROOT))
 
-from check_outputs import check_surface_wind, check_wind_profile, expected_output_names, check_forcing_history
+from check_outputs import check_sb40_history, check_surface_wind, check_wind_profile, expected_output_names, check_forcing_history
 from config import load_yaml, registrations, resolve_spec, resolved_clock
 from generate_inputs import generate_inputs
 from reference import compare_reference, verify_reference
@@ -254,6 +254,64 @@ class PythonHarnessTests(unittest.TestCase):
             contents.append((directory / "wrf.nc").read_bytes())
         self.assertEqual(*contents)
 
+    def test_native_fuel_map_and_controls(self) -> None:
+        """All groups must reach the perimeter, including nonburnable codes."""
+        spec = resolve_spec(self.document, "terrain", configuration="sb40")
+        generate_inputs(spec, self.root)
+        with netCDF4.Dataset(self.root / "geo_em.d01.nc") as geo:
+            codes = geo["NFUEL_CAT"][0]
+            self.assertEqual(
+                set(codes[geo["lfn_init"][:] <= 0]), {
+                    *range(101, 110), *range(121, 125), *range(141, 150),
+                    *range(161, 166), *range(181, 190), *range(201, 205), 14,
+                    91, 92, 93, 98, 99
+                })
+        # Both configurations must pass distinct live moistures to the model.
+        # Using the woody default (0.90) would hide a missing namelist read.
+        restart = resolve_spec(self.document,
+                               "terrain",
+                               configuration="sb40_restart")
+        for case in (spec, restart):
+            text = render_namelist(case)
+            for option in ("fuel_opt=2,", "fmoist_run=.true.",
+                           "fuelmc_g_live=0.75,", "fuelmc_g_woody=0.6,"):
+                self.assertIn(option, text)
+        fuel = self.document["cases"]["terrain"]["configurations"]["sb40"][
+            "inputs"]["fuel"]
+        for code in (1, 94, 101.5, 205):
+            fuel["categories"][0] = code
+            with self.subTest(code=code), self.assertRaisesRegex(
+                    ValueError, "Invalid SB40"):
+                resolve_spec(self.document, "terrain", configuration="sb40")
+
+    def test_native_moisture_and_heat_signals(self) -> None:
+        """Reject a frozen post-initialization field or heat over water."""
+        spec = resolve_spec(self.document, "terrain", configuration="sb40")
+        generate_inputs(spec, self.root)
+        with netCDF4.Dataset(self.root / "geo_em.d01.nc") as geo:
+            codes = geo["NFUEL_CAT"][0]
+        for index, name in enumerate(expected_output_names(spec)):
+            path = self.root / name
+            with netCDF4.Dataset(path, "w") as ds:
+                ds.createDimension("y", codes.shape[0])
+                ds.createDimension("x", codes.shape[1])
+                for field in ("nfuel_cat", "fmc_g", "fgrnhfx", "fgrnqfx"):
+                    ds.createVariable(field, "f4", ("y", "x"))
+                ds["nfuel_cat"][:] = codes
+                ds["fmc_g"][:] = 0.08 if index == 0 else 0.12
+                for field in ("fgrnhfx", "fgrnqfx"):
+                    ds[field][:] = (codes >= 101).astype("f4")
+        self.assertFalse(
+            check_sb40_history(self.root, spec)["moisture_evolved"])
+        with netCDF4.Dataset(path, "r+") as ds:
+            ds["fmc_g"][0, 0] = 0.10
+        self.assertFalse(check_sb40_history(self.root, spec)["reasons"])
+        with netCDF4.Dataset(path, "r+") as ds:
+            water = np.argwhere(codes == 98)[0]
+            ds["fgrnqfx"][tuple(water)] = 1.
+        self.assertIn("nonburnable",
+                      check_sb40_history(self.root, spec)["reasons"][0])
+
     def test_explicit_suites_preserve_execution_coverage(self) -> None:
         """Keep all four builds and both coupled entry points in the matrices."""
         records = []
@@ -261,7 +319,7 @@ class PythonHarnessTests(unittest.TestCase):
             drivers = ["standalone", "nuopc", "esmx"
                       ] if build in ("mpi", "hybrid") else ["standalone"]
             records.extend(registrations(self.document, build, drivers))
-        for suite, count in (("quick", 18), ("pr", 39), ("full", 88)):
+        for suite, count in (("quick", 18), ("pr", 43), ("full", 88)):
             selected = [r for r in records if suite in r["labels"]]
             self.assertEqual(len(selected), count)
             self.assertEqual({r["case"] for r in selected},
@@ -284,8 +342,18 @@ class PythonHarnessTests(unittest.TestCase):
         expected.update((f"schedule_{clock}_restart", layout)
                         for clock in ("03", "rounded", "nested")
                         for layout in ("serial", "hybrid4"))
+        # Exercise a shared native map across drivers, and both standalone
+        # layouts across a checkpoint split between moisture updates.
+        expected.update(
+            ("sb40_restart", layout) for layout in ("serial", "hybrid4"))
+        self.assertEqual(
+            {(r["driver"], r["execution"])
+             for r in records
+             if "pr" in r["labels"] and r["configuration"] == "sb40"},
+            {("standalone", "serial"), ("standalone", "hybrid4"),
+             ("nuopc", "mpi4"), ("esmx", "mpi4")})
         restarts = [r for r in records if "restart" in r["labels"]]
-        self.assertEqual(len(restarts), 21)
+        self.assertEqual(len(restarts), 23)
         self.assertEqual(
             {(r["configuration"], r["execution"]) for r in restarts}, expected)
         for record in restarts:
@@ -324,7 +392,7 @@ class PythonHarnessTests(unittest.TestCase):
     def test_invalid_execution_groups_are_rejected(self) -> None:
         """Reject empty, overlapping or misspelled groups before selecting a build."""
         cases = self.document["suites"]["restart"]["cases"]
-        first, second = cases["terrain"]
+        first, second = cases["terrain"][:2]
         for invalid in ([], [first, first
                             ], [first,
                                 {}], [first,
@@ -539,6 +607,19 @@ class PythonHarnessTests(unittest.TestCase):
                             4) // fire["fmoist_dt"] * fire["fmoist_dt"]
                 dataset.fmc_fmoist_lasttime = last
                 dataset.fmc_fmoist_nexttime = last + fire["fmoist_dt"]
+
+    def test_native_checkpoint_requires_woody_class(self) -> None:
+        """An Anderson-shaped state cannot restart an evolving SB40 run."""
+        spec = resolve_spec(self.document,
+                            "terrain",
+                            configuration="sb40_restart")
+        path = self.root / "five_classes.nc"
+        self._checkpoint(path, spec, 4)
+        with netCDF4.Dataset(path, "r+") as ds:
+            ds.sb40_formulation = 1
+        result = check_checkpoint(path, spec, 4)
+        self.assertIn("Expected 6 moisture classes",
+                      " ".join(result["reasons"]))
 
     def test_checkpoint_detects_real64_loss(self) -> None:
         """Detect both float32 storage and quantization hidden in float64 storage."""
