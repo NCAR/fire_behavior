@@ -14,13 +14,20 @@ function(add_cfbm_unit_test)
   endif()
 endfunction()
 
-foreach(test IN ITEMS tiles_unit tile_namelist_unit observed_perimeter_unit
+foreach(test IN ITEMS level_set_unit tiles_unit tile_namelist_unit observed_perimeter_unit
                       namelist_validation_unit time_interval_unit fire_clock_unit
                       coordinate_precision_unit projection_precision_unit bilinear_precision_unit
                       fuel_precision_unit wind_order_unit wind_state_unit wrf_wind_unit fmc_initialization_unit)
   add_executable(${test} ${test}.F90)
   target_link_libraries(${test} PRIVATE firelib)
 endforeach()
+
+#---------------
+# Exercise edge connectivity, signed reinitialization across a tile seam,
+# and independent wind and propagation limits in one small domain.
+add_cfbm_unit_test(NAME level_set_unit COMMAND level_set_unit
+  LABELS physics level_set EXPECT "level-set checks passed")
+set_tests_properties(level_set_unit PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=2;OMP_DYNAMIC=FALSE")
 
 add_executable(moisture_extinction_unit moisture_extinction_unit.F90)
 target_link_libraries(moisture_extinction_unit PRIVATE firelib)

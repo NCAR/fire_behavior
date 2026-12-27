@@ -50,8 +50,7 @@
       real :: fire_atm_feedback = 1.0         ! "the heat fluxes to the atmosphere are multiplied by this" "1"
       logical :: fire_is_real_perim = .false. ! .false. = point/line ignition, .true. = observed perimeter"
 
-      integer :: fire_upwinding = 9           ! "Numerical method for normal spread: 1=standard, 2=godunov, 3=eno, 4=sethian, 5=2nd-order,
-                                              ! 6=WENO3, 7=WENO5, 8=hybrid WENO3/ENO1, 9=hybrid WENO5/ENO1" "1"
+      integer :: fire_upwinding = 9           ! propagation scheme, 4 pairs with reinitialization 5
       real :: fire_viscosity = 0.4            ! artificial viscosity in level set method farm from near-front region
       real :: fire_viscosity_bg = 0.4         ! artificial viscosity in level set method the near-front region. Should be lower/equal to fire_viscosity
       integer :: fire_viscosity_ngp = 2       ! number of grid points around lfn=0 where fire_viscosity_bg is used. Defines the near front region
@@ -60,7 +59,7 @@
       logical :: fire_lsm_reinit = .true.     ! "flag to activate reinitialization of level set method"
       integer :: fire_lsm_reinit_iter = 1     ! "number of iterations for the reinitialization PDE"
       integer :: reinit_rs_buffer_ngp = 0     ! optional buffer width [grid cells] around the RS interface ring
-      integer :: fire_upwinding_reinit = 4    ! "numerical scheme (space) for reinitialization PDE: 1=WENO3, 2=WENO5, 3=hybrid WENO3-ENO1, 4=hybrid WENO5-ENO1"
+      integer :: fire_upwinding_reinit = 4    ! 1-4 WENO variants, 5 signed Godunov with Russo-Smereka pinning
       integer :: fire_lsm_band_ngp = 4        ! "number of grid points around lfn=0 that WENO5/3 is used (ENO1 elsewhere),
                                               ! for fire_upwinding_reinit=3,4 and fire_upwinding=8,9,10 options"
       real :: reinit_pseudot_coef = 0.0001    ! Coefficient for the pseudo time
@@ -414,6 +413,21 @@
 
       if (this%ideal_opt /= 0 .and. this%fmoist_run) &
           call Stop_simulation ('ideal runs do not support a FMC model')
+      !#---------------
+      ! Validate numerical controls before the first stencil or MPI exchange.
+      ! Nonpositive finite caps disable limiting. NaN would silently take
+      ! the disabled branch and nonfinite pseudo-time would corrupt the front.
+      !#---------------
+      if (.not. ieee_is_finite (this%ros_cap_value)) call Stop_simulation ('ros_cap_value must be finite')
+      if (.not. ieee_is_finite (this%rothermel_wind_speed_cap)) &
+          call Stop_simulation ('rothermel_wind_speed_cap must be finite')
+      if (.not. ieee_is_finite (this%reinit_pseudot_rate)) call Stop_simulation ('reinit_pseudot_rate must be finite')
+      if (.not. ieee_is_finite (this%reinit_pseudot_cfl)) call Stop_simulation ('reinit_pseudot_cfl must be finite')
+      if (.not. ieee_is_finite (this%reinit_pseudot_coef)) call Stop_simulation ('reinit_pseudot_coef must be finite')
+      if (this%fast_dist_reinit_opt < 0 .or. this%fast_dist_reinit_opt > 1) &
+          call Stop_simulation ('fast_dist_reinit_opt must be 0 or 1')
+      if (this%fast_dist_reinit_opt == 1 .and. this%fast_dist_reinit_freq <= 0) &
+          call Stop_simulation ('fast_dist_reinit_freq must be positive for periodic fast sweeping')
       if (this%reinit_rs_buffer_ngp < 0) &
           call Stop_simulation ('reinit_rs_buffer_ngp must be nonnegative')
       if (this%fire_lsm_reinit_iter < 0) &

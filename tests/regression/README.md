@@ -109,11 +109,11 @@ The fractional cases also check exact output times and forcing records.
 
 | Build | Fortran unit checks | Python harness invocation | Model runs | Total CTests |
 | --- | ---: | ---: | ---: | ---: |
-| Serial | 95 | 1 | 6 | 102 |
-| OpenMP | 95 | 1 | 8 | 104 |
-| MPI | 98 | 1 | 20 | 119 |
-| Hybrid | 98 | 1 | 9 | 108 |
-| **Total** | **386** | **4** | **43** | **433** |
+| Serial | 96 | 1 | 6 | 103 |
+| OpenMP | 96 | 1 | 8 | 105 |
+| MPI | 99 | 1 | 20 | 120 |
+| Hybrid | 99 | 1 | 9 | 109 |
+| **Total** | **390** | **4** | **43** | **437** |
 
 The [SB40 terrain case](doc/cases.md#native-sb40-fuels) runs in standalone
 serial and hybrid mode and on four MPI ranks with NUOPC and ESMX. It checks
