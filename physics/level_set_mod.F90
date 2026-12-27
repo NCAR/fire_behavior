@@ -130,7 +130,7 @@
       end do
 
       if (fallback_count > 0) then
-        write (msg, '(a, i0)') 'Compute_rs_interface_mask_and_distance used defensive distance_rs fallback for cells=', &
+        write (msg, '(a, i0)') 'Compute_rs_interface_mask_and_distance used defensive D_rs fallback for cells=', &
             fallback_count
         call Print_message (trim (msg))
       end if

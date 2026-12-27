@@ -12,6 +12,15 @@ contain exactly the fields listed in `expected_output_fields` in
 subset. Adding an output therefore requires an explicit inventory and metadata
 update, even if the same new field appears in both runs.
 
+The standard cases leave `output_level` and `lfn_diag` at zero. For targeted
+level-set runs, `output_level > 0` adds two fields and `lfn_diag = 1` adds
+ten more independently. Compare the full selected inventory when resuming
+the same configuration. When assessing the effect of enabling diagnostics,
+compare all 19 common fields and check the masks separately against the
+fuel identifiers and level set. See the [configuration guide](../../../doc/Configuration.rst)
+for sampling times and mask definitions. These transient diagnostics do
+not add checkpoint variables.
+
 ## Rules
 
 **Bits** means identical stored bits per element after normalizing byte order.

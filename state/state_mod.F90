@@ -1181,46 +1181,45 @@
           this%nfuel_cat(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', 'fuel category identifier')
 
       if (this%output_level > 0) then
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'ros', &
-              this%ros(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'ros', this%ros(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'fire_area_change_rate', this%fire_area_change_rate(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'fire_area_change_rate', this%fire_area_change_rate(this%ifps:this%ifpe, this%jfps:this%jfpe))
       end if
 
       if (this%lfn_diag%enabled) then
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'active_front_mask', this%lfn_diag%active_front_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'active_front_mask', this%lfn_diag%active_front_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'barrier_contact_front_mask', this%lfn_diag%barrier_contact_front_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'barrier_contact_front_mask', this%lfn_diag%barrier_contact_front_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'band_mask', this%lfn_diag%band_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'band_mask', this%lfn_diag%band_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'ros_lfn_error_front', this%lfn_diag%ros_lfn_error_front(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'ros_lfn_error_front', this%lfn_diag%ros_lfn_error_front(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'grad_norm_ls', &
-              this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
-              'level-set gradient norm used during propagation')
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'grad_norm_ls', this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
+            'level-set gradient norm used during propagation')
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'grad_norm_reinit', &
-              this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
-              'level-set gradient norm used during reinitialization')
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'grad_norm_reinit', this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
+            'level-set gradient norm used during reinitialization')
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'lfn_pre_reinit_dbg', this%lfn_diag%lfn_pre_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'lfn_pre_reinit_dbg', this%lfn_diag%lfn_pre_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'lfn_post_reinit_dbg', this%lfn_diag%lfn_post_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'lfn_post_reinit_dbg', this%lfn_diag%lfn_post_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'rs_interface_mask', this%lfn_diag%rs_interface_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'rs_interface_mask', this%lfn_diag%rs_interface_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-              'rs_distance_dbg', this%lfn_diag%rs_distance(this%ifps:this%ifpe, this%jfps:this%jfpe))
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'rs_distance_dbg', this%lfn_diag%rs_distance(this%ifps:this%ifpe, this%jfps:this%jfpe))
       end if
 
       if (DEBUG_LOCAL) call Print_message ('Leaving Save_state...')
@@ -1365,10 +1364,10 @@
       this%fuel_frac_burnt_dt(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
-       if (this%lfn_diag%enabled) then
-          this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-          this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-        end if
+      if (this%lfn_diag%enabled) then
+        this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+        this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
+      end if
       ! Fill values mark unavailable atmospheric output; they are not valid FMC inputs.
       ! Atmospheric forcing must replace them before the moisture model advances.
       this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT

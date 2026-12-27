@@ -212,7 +212,8 @@ output fields retain their existing single-precision NetCDF representation.
      distance are frozen before the pseudo-time iterations. On the detected
      interface ring, the distance estimate is capped at 1.5 times the larger
      horizontal grid spacing. The post-reinitialization no-retreat clamp is
-     applied only where the entering level-set field is negative, allowing
+     applied only where the level set was negative at the start of the physical
+     timestep, allowing
      reinitialization to increase the level-set value on previously unburned
      cells.
 
@@ -246,10 +247,14 @@ output fields retain their existing single-precision NetCDF representation.
    selection. This numerical control is independent of ``use_active_front``.
 
 ``fast_dist_reinit_at_startup``: *logical* (Default: ``.false.``)
-   For real-perimeter initialization only, run one fast-sweeping distance
-   reinitialization pass before the first level-set propagation. This option
-   has no effect when ``fire_is_real_perim = .false.``. The startup pass
-   always uses method 1 and is independent of ``fast_dist_reinit_opt``.
+   Sweep the observed perimeter once when it becomes active. A zero-time
+   perimeter is swept before initial output. A delayed perimeter is swept
+   at its aligned ignition time, before propagation on the following step.
+   Restarting before activation preserves the pending sweep. Restarting at
+   or after activation uses the saved level set without repeating the sweep.
+   This option requires ``fire_is_real_perim = .true.`` to have an effect.
+   It uses method 1 independently of ``fast_dist_reinit_opt``. Both startup
+   and periodic fast sweeping require equal horizontal grid spacings.
 
 ``fast_dist_reinit_opt``: *integer* (Default: ``0``)
    Periodic fast-distance reinitialization method used during time stepping.
@@ -259,7 +264,10 @@ output fields retain their existing single-precision NetCDF representation.
 
 ``fast_dist_reinit_freq``: *integer* (Default: ``600``)
    Number of model timesteps between periodic fast-distance reinitialization
-   operations when ``fast_dist_reinit_opt=1``.
+   operations when ``fast_dist_reinit_opt=1``. Use a positive integer.
+   The first step and every frequency interval thereafter are eligible.
+   While an observed perimeter is pending, skip these passes without
+   resetting the schedule.
 
 ``fire_lsm_zcoupling``: *logical* (Default: ``.false.``)
    When true, uses ``fire_lsm_zcoupling_ref`` instead of ``fire_wind_height`` as a reference height to calculate the logarithmic surface layer wind profile
@@ -537,9 +545,10 @@ output fields retain their existing single-precision NetCDF representation.
      exact final active-front mask when it does not, or the area-change band
      in local diagnostic mode.
    * ``grad_norm_ls`` is the propagation-stage level-set gradient norm.
-   * ``grad_norm_reinit`` is the reinitialization-stage gradient norm.
+   * ``grad_norm_reinit`` is the gradient norm from PDE reinitialization.
    * ``lfn_pre_reinit_dbg`` and ``lfn_post_reinit_dbg`` are the level-set
-     fields immediately before and after reinitialization, respectively.
+     fields immediately before and after the optional PDE step. Both
+     samples follow any periodic fast sweep and precede prescribed ignition.
    * ``rs_interface_mask`` is a dimensionless 0/1 field identifying the frozen
      Russo-Smereka interface ring and optional buffer cells.
    * ``rs_distance_dbg`` is the frozen Russo-Smereka distance [m]. The detected
@@ -550,14 +559,16 @@ output fields retain their existing single-precision NetCDF representation.
 ``use_active_front``: *logical* (Default: ``.false.``)
    Diagnostic-only selector in the ``devel`` namelist block. It is read when
    ``devel_opt > 0``, requires ``lfn_diag=1``, and never selects a propagation
-   or reinitialization stencil.
+   or reinitialization stencil. For both fuel families, codes 14, 91, 92,
+   93, 98 and 99 identify nonburnable cells. They block exterior connectivity
+   and are excluded from both front masks and from band expansion.
 
    When false, ``band_mask`` is seeded exactly where
    ``abs(fire_area_change_rate) > 0`` and expanded with
    ``max(0, active_front_band_ngp - 1)`` four-neighbor passes. Every seed is
-   retained, including seeds in fuel category 14, while added cells must have
-   a fuel category other than 14. This path performs no exterior-connectivity
-   calculation or global convergence loop.
+   retained, including seeds in nonburnable cells where subcell area
+   changed. This path performs no exterior-connectivity calculation or
+   global convergence loop.
 
    When true, the model diagnoses the exterior-connected active front and
    barrier-contact interface. A timestep with fast-distance or PDE
@@ -588,9 +599,11 @@ reports its local fallback count; those cells use the entering ``abs(lfn)``.
 
      0: disable the connected-component search
 
-     1: save the current state and stop when a component is detected
+     1: save one diagnostic snapshot at the step endpoint and stop.
+        This state precedes ignition insertion, consumption and flux updates.
 
      2: report the component size and location and continue the simulation
+        with the regular history schedule
 
    Enabled modes allocate search work arrays, scan the local physical domain,
    and perform MPI reductions every model timestep. Report-only mode therefore
