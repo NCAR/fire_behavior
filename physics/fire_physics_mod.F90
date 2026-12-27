@@ -60,7 +60,8 @@
 
       integer, intent(in) :: ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
       real, dimension(ifms:ifme, jfms:jfme), intent(in) :: ros, iboros, fire_area
-      real, dimension(ifms:ifme, jfms:jfme), intent(out) :: flame_length, ros_fl
+      ! Each tile defines only its owned part of the front diagnostics.
+      real, dimension(ifms:ifme, jfms:jfme), intent(inout) :: flame_length, ros_fl
 
       integer :: i, j
 
@@ -68,7 +69,7 @@
       do j = jfts, jfte
         do i = ifts, ifte
           if (fire_area(i, j) > 0.0 .and. fire_area(i, j) < 1.0) then
-            flame_length(i, j) = 0.0775 * (iboros(i, j) * ros(i, j)) ** 0.46 
+            flame_length(i, j) = 0.0775 * (iboros(i, j) * ros(i, j)) ** 0.46
             ros_fl(i, j) = ros(i, j)
           else
             flame_length(i, j) = 0.0
@@ -130,4 +131,3 @@
     end subroutine Calc_smoke_emissions
 
   end module fire_physics_mod
-
