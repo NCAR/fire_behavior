@@ -84,7 +84,10 @@ program level_set_unit
   ! The wind limit bounds the Rothermel enhancement before the separate
   ! limit on combined spread. Disable each limit in isolation.
   !#---------------
-  allocate (spread%ischap(1,1), spread%r_0(1,1), spread%bbb(1,1), spread%phiwc(1,1))
+  ! Use the production allocation. The directional slope calculation adds
+  ! a small positive value even on level terrain and reads the packing ratio.
+  call spread%Init (1, 1, 1, 1, 0.75, 0.60, 0.10)
+  spread%betafl = 0.01
   spread%ischap = 0.0
   spread%r_0 = 100.0
   spread%bbb = 1.0
