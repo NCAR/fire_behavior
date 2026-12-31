@@ -50,7 +50,9 @@
       real :: fire_atm_feedback = 1.0         ! "the heat fluxes to the atmosphere are multiplied by this" "1"
       logical :: fire_is_real_perim = .false. ! .false. = point/line ignition, .true. = observed perimeter"
 
-      integer :: fire_upwinding = 9           ! propagation scheme, 4 pairs with reinitialization 5
+      ! Option 4 uses the Engquist-Osher flux and signed normal components
+      ! for wind and slope effects on ROS (Frediani et al., 2026, Eqs. 13-16).
+      integer :: fire_upwinding = 9           ! propagation option 4 requires reinitialization option 5
       real :: fire_viscosity = 0.4            ! artificial viscosity in level set method farm from near-front region
       real :: fire_viscosity_bg = 0.4         ! artificial viscosity in level set method the near-front region. Should be lower/equal to fire_viscosity
       integer :: fire_viscosity_ngp = 2       ! number of grid points around lfn=0 where fire_viscosity_bg is used. Defines the near front region
@@ -59,11 +61,13 @@
       logical :: fire_lsm_reinit = .true.     ! "flag to activate reinitialization of level set method"
       integer :: fire_lsm_reinit_iter = 1     ! "number of iterations for the reinitialization PDE"
       integer :: reinit_rs_buffer_ngp = 0     ! optional buffer width [grid cells] around the RS interface ring
-      integer :: fire_upwinding_reinit = 4    ! 1-4 WENO variants, 5 signed Godunov with Russo-Smereka pinning
+      integer :: fire_upwinding_reinit = 4    ! 1-4 WENO variants, 5 first-order Godunov with Russo-Smereka pinning
       integer :: fire_lsm_band_ngp = 4        ! "number of grid points around lfn=0 that WENO5/3 is used (ENO1 elsewhere),
                                               ! for fire_upwinding_reinit=3,4 and fire_upwinding=8,9,10 options"
       real :: reinit_pseudot_coef = 0.0001    ! Coefficient for the pseudo time
-      real :: reinit_pseudot_rate = -1.0      ! pseudo-time rate [m s-1]; -1 selects legacy coefficient mode
+      ! A fixed rate preserves the prescribed reinitialization strength per
+      ! physical second as dt changes (Frediani et al., 2026, Eq. 19).
+      real :: reinit_pseudot_rate = -1.0      ! strength [m s-1], -1 selects legacy coefficient mode
       real :: reinit_pseudot_cfl = 0.5        ! maximum pseudo-time CFL in rate mode
       integer :: fast_dist_reinit_opt = 0     ! Fast distance reinitialization method (or eikonal solver): 0) None, 1) FSM
       integer :: fast_dist_reinit_freq = 600  ! Number of time steps to perform a reinit with fast distance reinit method

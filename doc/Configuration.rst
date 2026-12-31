@@ -169,10 +169,15 @@ output fields retain their existing single-precision NetCDF representation.
 
      3: ENO1: The First-Order Essentially Non-Oscillatory (ENO1) scheme uses the smoothest stencil to avoid sharp gradients, which can lead to underestimations of fire area and errors in the rate of spread.
 
-     4: Classical Godunov: The propagation Hamiltonian uses
-     the Godunov magnitude while the wind- and slope-relative ROS calculation
-     uses signed Godunov normal derivatives. This propagation option requires
-     ``fire_upwinding_reinit=5``.
+     4: The first-order propagation Hamiltonian uses the Engquist–Osher
+     flux :cite:p:`EngquistOsher1980`. In each coordinate, the squared
+     positive part of the backward difference and the squared negative
+     part of the forward difference both contribute to the gradient norm.
+     CFBM separately selects signed Godunov derivatives in the two coordinate
+     directions and normalizes them to obtain the front normal. The projections
+     of wind and terrain slope onto this normal determine their contributions
+     to the rate of spread (ROS). See :cite:t:`Frediani2026`, Eqs. (13)–(16).
+     This option requires ``fire_upwinding_reinit=5``.
 
      5: 2nd-order: Calculates gradients using a second-order central difference.
 
@@ -187,9 +192,10 @@ output fields retain their existing single-precision NetCDF representation.
      10: Hybrid WENO5/ENO1 with a cosine transition from WENO5 to ENO1
      across the outer half of the LFN-distance band.
 
-   Option 4 normalizes the signed components directly for wind and slope.
-   Other options use the square of the rounded gradient magnitude before
-   adding the regularization constant to preserve their arithmetic.
+   Near the domain boundary, all options use the ENO1 stencil. Option 4
+   computes the normal from the signed components directly. The other
+   options square the rounded gradient magnitude before adding the
+   regularization constant.
 
 ``fire_viscosity``: *real* (Default: ``0.4``)
    Artificial viscocity in :term:`level-set method` away from the near-front region.
@@ -210,16 +216,22 @@ output fields retain their existing single-precision NetCDF representation.
 
      4: hybrid WENO5-ENO1
 
-     5: Sign-aware Godunov gradient with intrinsic Russo-Smereka interface
-     pinning. The one-sided derivative branch is selected from the frozen
-     pre-reinitialization sign. The entering zero contour, sign, and subcell
-     distance are frozen before the pseudo-time iterations. On the detected
-     interface ring, the distance estimate is capped at 1.5 times the larger
-     horizontal grid spacing. The post-reinitialization no-retreat clamp is
-     applied only where the level set was negative at the start of the physical
-     timestep, allowing
-     reinitialization to increase the level-set value on previously unburned
-     cells.
+     5: First-order Godunov reinitialization with Russo–Smereka interface
+     pinning. The sign of the level set at the start of reinitialization
+     determines the upwind direction. In each coordinate, the Godunov
+     gradient uses the larger of the two admissible squared one-sided
+     derivatives. The upwind directions reverse where the initial sign
+     is negative. See :cite:t:`Frediani2026`, Eqs. (17)–(18).
+
+     On the pinned cells, a correction replaces the usual reinitialization
+     tendency. It relaxes the level-set magnitude toward the estimated
+     distance from the cell center to the propagated interface. CFBM holds
+     the sign and target distance fixed throughout the pseudo-time iterations
+     to limit displacement of the fire perimeter. The distance estimate on
+     the detected ring is capped at 1.5 times the larger horizontal grid
+     spacing. After reinitialization, the no-retreat constraint applies only
+     to cells where the level set was negative at the start of the physical
+     timestep.
 
 ``reinit_rs_buffer_ngp``: *integer* (Default: ``0``)
    Nonnegative number of grid-cell layers added around the detected
@@ -227,12 +239,17 @@ output fields retain their existing single-precision NetCDF representation.
    0 pins only the ring.
 
 ``reinit_pseudot_rate``: *real* (Default: ``-1.0``)
-   Reinitialization pseudo-time rate [m s-1]. The sentinel value ``-1.0``
-   preserves legacy coefficient mode, in which each PDE iteration uses
-   the pseudo-time increment ``reinit_pseudot_coef * dx`` [m]. A nonnegative
-   value applies the total pseudo-time increment ``reinit_pseudot_rate * dt``
-   [m] per model step, divided equally among ``fire_lsm_reinit_iter``
-   iterations.
+   A nonnegative value sets the **reinitialization strength** [m s⁻¹],
+   the total pseudo-time advancement in meters per second of physical
+   simulation time. Each fire timestep advances pseudo-time by
+   ``reinit_pseudot_rate * dt`` [m], divided equally among
+   ``fire_lsm_reinit_iter`` iterations. Scaling the increment with the
+   physical fire timestep ``dt`` keeps the prescribed strength consistent
+   across simulations with different timesteps. Each iteration must still
+   satisfy the pseudo-time CFL limit. See :cite:t:`Frediani2026`, Eqs. (19)–(20).
+
+   The default ``-1.0`` selects legacy coefficient mode. Each iteration
+   then advances pseudo-time by ``reinit_pseudot_coef * dx`` [m].
 
 ``reinit_pseudot_cfl``: *real* (Default: ``0.5``)
    Positive upper bound on ``dt_pseudo/min(dx,dy)`` in rate mode. The model
@@ -451,6 +468,7 @@ output fields retain their existing single-precision NetCDF representation.
    Available only for standalone runs. Selects a real-world or an idealized
    standalone simulation; it does not configure idealized WRF-CFBM or
    NUOPC-coupled simulations.
+
      0: Real-world run. The domain (grid, map projection, fuel, and topography) is read from ``geo_em.d01.nc`` and the fire is driven by external atmospheric data.
 
      1: Idealized run. The domain and a constant wind forcing are constructed from the ``&ideal`` section below instead of being read from input files. Idealized runs do not support the fuel moisture model (``fmoist_run`` must be ``.false.``).
@@ -508,6 +526,8 @@ output fields retain their existing single-precision NetCDF representation.
    does not apply to the chaparral rate-of-spread formulation. The final
    combined rate of spread remains independently controlled by
    ``ros_cap_value``.
+
+.. _level-set-history:
 
 The standard history includes ``fire_area_change_rate`` [s-1], the signed
 change in burned-area fraction over the last physical fire timestep divided

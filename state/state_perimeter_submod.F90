@@ -1,6 +1,3 @@
-! Copyright (C) 2026 Research Applications Laboratory, National Center for Atmospheric Research, University Corporation for Atmospheric Research
-! Created by Maria Frediani (frediani@ucar.edu) on 2026-12-31.
-!#---------------
   submodule (state_mod) state_perimeter_submod
 
     use level_set_mod, only : Reinit_level_set_fast_dist

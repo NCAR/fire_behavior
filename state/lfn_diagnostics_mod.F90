@@ -1,6 +1,3 @@
-! Copyright (C) 2026 Research Applications Laboratory, National Center for Atmospheric Research, University Corporation for Atmospheric Research
-! Created by Maria Frediani (frediani@ucar.edu) on 2026-12-31.
-!#---------------
   module lfn_diagnostics_mod
 
     use netcdf_mod, only : Add_netcdf_var_mpi, NF90_FILL_FLOAT

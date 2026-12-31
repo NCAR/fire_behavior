@@ -1,6 +1,3 @@
-! Copyright (C) 2026 Research Applications Laboratory, National Center for Atmospheric Research, University Corporation for Atmospheric Research
-! Created by Maria Frediani (frediani@ucar.edu) on 2026-12-31.
-!#---------------
   module rs_pinning_mod
 
     use lfn_diagnostics_mod, only : lfn_diag_t
@@ -57,8 +54,10 @@
 
     !#---------------
     ! Return the dimensionless pseudo-time tendency at an owned cell.
-    ! On the frozen ring relax toward the subcell distance. Off the ring
-    ! retain the usual signed-distance PDE with its smoothed entering sign.
+    ! On pinned cells the Russo-Smereka correction replaces the PDE
+    ! tendency and relaxes the magnitude toward the distance to the
+    ! propagated interface (Frediani et al., 2026, Eq. 18). Elsewhere
+    ! use the signed-distance PDE with its smoothed entering sign.
     pure function Calc_tendency (this, i, j, phi, dx, smooth_sign, grad) result (return_value)
 
       implicit none

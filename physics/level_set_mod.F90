@@ -14,6 +14,15 @@
   ! fire-spread algorithm in the Weather Research and Forecasting model using the
   ! level-set method", Journal of Advances in Modeling Earth Systems, 2018
   ! https://doi.org/10.1002/2017MS001108
+  !
+  ! Engquist, B. and Osher, S. (1980). Stable and entropy satisfying
+  ! approximations for transonic flow calculations. Mathematics of Computation,
+  ! 34(149), 45-75. https://doi.org/10.1090/S0025-5718-1980-0551290-1
+  !
+  ! Frediani, M., Jimenez y Munoz, P., Wilson, K., and Eghdami, M. (2026).
+  ! Fire propagation and numerical stability of the level set method over
+  ! heterogeneous fuels using the Community Fire Behavior Model v1.0.
+  ! EGUsphere [preprint]. https://doi.org/10.5194/egusphere-2026-6942
 
     use stderrout_mod, only: Stop_simulation, Print_message
     use lfn_diagnostics_mod, only : lfn_diag_t
@@ -741,7 +750,7 @@
 
     ! Purpose: Level-set function reinitialization
     !
-    ! Referencess:
+    ! References:
     ! Sussman, Smereka, Osher. Journal of Computational Physics 114, 146-159 (1994)
     !
     ! D. Munoz-Esparza, B. Kosovic, P. Jimenez, J. Coen: "An accurate
@@ -811,8 +820,12 @@
           ifps, ifpe, jfps, jfpe, dx, dy, cart_comm, reinit_rs_buffer_ngp, lfn_diag)
 
       min_grid_spacing = min (dx, dy)
-      ! A rate [m s-1] specifies the total pseudo-distance per physical
-      ! step. The legacy dimensionless coefficient applies per iteration.
+      ! Reinitialization strength is the pseudo-distance advanced per second
+      ! of simulation [m s-1]. Scaling by the physical dt keeps that strength
+      ! consistent across timesteps. Split the increment among iterations
+      ! before checking the CFL limit (Frediani et al., 2026, Eqs. 19-20).
+      ! The legacy coefficient instead specifies an increment relative to dx
+      ! for each iteration.
       if (reinit_pseudot_rate >= 0.0) then
         if (fire_lsm_reinit_iter < 1) call Stop_simulation ('Rate mode needs at least one reinitialization iteration')
         dt_s = reinit_pseudot_rate * dt / real (fire_lsm_reinit_iter)
@@ -1094,6 +1107,9 @@
                 endif
 
               case (REINIT_RS)
+                ! First-order Godunov gradient (Frediani et al., 2026, Eq. 17).
+                ! The sign frozen at PDE entry selects the upwind branch.
+                ! Each axis contributes the larger admissible squared slope.
                 diffLx = (lfn_curr(i, j) - lfn_curr(i - 1, j)) / dx
                 diffLy = (lfn_curr(i, j) - lfn_curr(i, j - 1)) / dy
                 diffRx = (lfn_curr(i + 1, j) - lfn_curr(i, j)) / dx
@@ -1274,7 +1290,10 @@
                 grad = sqrt (diff2x * diff2x + diff2y * diff2y)
 
               case (4)
-                  ! Classical Godunov discretization of the Hamiltonian
+                ! Engquist-Osher flux (Engquist and Osher, 1980). Both
+                ! admissible squared slopes along each axis contribute to
+                ! the propagation norm (Frediani et al., 2026, Eqs. 13-14).
+                ! The unsigned directional sums below enter the CFL bound.
                 grad = sqrt (max (difflx, 0.0) ** 2 + min (diffrx, 0.0) ** 2 + &
                     max (diffly, 0.0) ** 2 + min (diffry, 0.0) ** 2)
                 diff2x = max (difflx, 0.0) - min (diffrx, 0.0)
@@ -1395,8 +1414,9 @@
           norm_dx = diff2x
           norm_dy = diff2y
           if (fire_upwinding == 4 .and. .not. near_eno_boundary) then
-              ! Retain the Godunov Hamiltonian magnitude while using signed
-              ! derivatives for the wind- and slope-relative spread direction.
+            ! Select signed Godunov components independently of the
+            ! Engquist-Osher norm. They orient the normal used for wind
+            ! and slope projections (Frediani et al., 2026, Eqs. 15-16).
             norm_dx = Select_godunov (difflx, diffrx)
             norm_dy = Select_godunov (diffly, diffry)
           end if
@@ -1410,9 +1430,9 @@
             end if
           end if
 
-          ! Only Godunov propagation separates the signed normal from the
-          ! Hamiltonian magnitude. Keep the rounded gradient in all other
-          ! schemes to preserve the established wind and slope projections.
+          ! Option 4 normalizes the signed components directly, including
+          ! the ENO1 components near the boundary. Other options retain
+          ! the rounded gradient in the wind and slope projections.
           if (fire_upwinding == 4) then
             normal_scale = sqrt (norm_dx ** 2.0 + norm_dy ** 2.0 + EPS)
           else
@@ -2049,10 +2069,10 @@
 
     pure function Select_godunov (diff_lx, diff_rx) result (return_value)
 
-      ! Godunov scheme: upwind differences, L or R or none    
-      ! always test on > or < never = , much faster because of IEEE
-      ! central diff >= 0 => take left diff if >0, ortherwise 0
-      ! central diff <= 0 => take right diff if <0, ortherwise 0
+      ! Select one signed derivative along a coordinate axis (Frediani et al.,
+      ! 2026, Eq. 4). Option 2 uses it for propagation and direction. Option 4
+      ! uses it only for direction. A zero centered slope selects the left
+      ! branch, which returns the positive part of the backward difference.
 
       implicit none
 
