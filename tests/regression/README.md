@@ -53,6 +53,11 @@ difference between one `compile.sh` call and the complete four-build matrix.
 
 ## Scope and acceptance
 
+The standard history now includes `fire_area_change_rate` (20 fields).
+Existing 19-field references lack this quantity and fail full-schema comparison.
+Use the [reference procedure](doc/references.md) to generate a separate
+candidate and review the added field before activation.
+
 The three cases are `circle`, `fuels`, and `terrain`. Terrain uses
 10 m winds or 3D profiles for Anderson and 10 m winds for native SB40.
 By default the `small` scale integrates for 60 s on a 72 × 72 fire grid at 100 m spacing

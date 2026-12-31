@@ -171,8 +171,6 @@
       integer :: check_isolated_neg_lfn = 0   ! 0) disabled, 1) save and stop, 2) report and continue
       integer :: output_level = 0             ! 0) Standard output, >0) Specialized output
       integer :: lfn_diag = 0                 ! 0) disabled, 1) allocate and output level-set diagnostics
-      logical :: use_active_front = .false.   ! use exact exterior-connected diagnostic masks
-      integer :: active_front_band_ngp = 4    ! diagnostic band width in grid points
     contains
       procedure, public :: Broadcast_nml => Broadcast_nml
       procedure, public :: Check_nml => Check_nml
@@ -337,8 +335,6 @@
       call Broadcast_integer (this%check_isolated_neg_lfn)
       call Broadcast_integer (this%output_level)
       call Broadcast_integer (this%lfn_diag)
-      call Broadcast_logical (this%use_active_front)
-      call Broadcast_integer (this%active_front_band_ngp)
     contains
 
       subroutine Broadcast_integer (val)
@@ -442,10 +438,6 @@
           call Stop_simulation ('check_isolated_neg_lfn must be 0, 1, or 2')
       if (this%lfn_diag < 0 .or. this%lfn_diag > 1) &
           call Stop_simulation ('lfn_diag must be 0 or 1')
-      if (this%lfn_diag == 0 .and. this%use_active_front) &
-          call Stop_simulation ('use_active_front requires lfn_diag=1')
-      if (this%active_front_band_ngp < 0) &
-          call Stop_simulation ('active_front_band_ngp must be nonnegative')
       if (this%fire_upwinding == 4 .and. this%fire_upwinding_reinit /= 5) &
           call Stop_simulation ('fire_upwinding=4 requires fire_upwinding_reinit=5')
       ! Prescribed moisture may describe dry fuel, but must be a physical mass ratio.
@@ -519,21 +511,18 @@
       class (namelist_t), intent (in out) :: this
       character (len = *), intent (in) :: file_name
 
-      integer :: check_isolated_neg_lfn, output_level, lfn_diag, active_front_band_ngp
+      integer :: check_isolated_neg_lfn, output_level, lfn_diag
       real :: ros_cap_value, rothermel_wind_speed_cap
-      logical :: use_active_front
       integer :: unit_nml, io_stat
       character (len = :), allocatable :: msg
 
-      namelist /devel/ check_isolated_neg_lfn, output_level, lfn_diag, use_active_front, active_front_band_ngp, &
+      namelist /devel/ check_isolated_neg_lfn, output_level, lfn_diag, &
           ros_cap_value, rothermel_wind_speed_cap
 
 
       check_isolated_neg_lfn = this%check_isolated_neg_lfn
       output_level = this%output_level
       lfn_diag = this%lfn_diag
-      use_active_front = this%use_active_front
-      active_front_band_ngp = this%active_front_band_ngp
       ros_cap_value = this%ros_cap_value
       rothermel_wind_speed_cap = this%rothermel_wind_speed_cap
 
@@ -550,8 +539,6 @@
       this%check_isolated_neg_lfn = check_isolated_neg_lfn
       this%output_level = output_level
       this%lfn_diag = lfn_diag
-      this%use_active_front = use_active_front
-      this%active_front_band_ngp = active_front_band_ngp
       this%ros_cap_value = ros_cap_value
       this%rothermel_wind_speed_cap = rothermel_wind_speed_cap
 

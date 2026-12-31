@@ -16,7 +16,9 @@
   ! https://doi.org/10.1002/2017MS001108
 
     use stderrout_mod, only: Stop_simulation, Print_message
-    use state_mod, only: lfn_diag_t, state_fire_t, N_POINTS_IN_HALO
+    use lfn_diagnostics_mod, only : lfn_diag_t
+    use rs_pinning_mod, only : rs_pinning_t, REINIT_RS
+    use state_mod, only : state_fire_t, N_POINTS_IN_HALO
     use ros_mod, only : ros_t
     use constants_mod, only : PI
 
@@ -30,387 +32,13 @@
     private
 
     public :: Calc_fuel_left, Update_ignition_times, Reinit_level_set, Prop_level_set, Extrapol_var_at_bdys, Stop_if_close_to_bdy, &
-        Copy_lfnout_to_lfn, Reinit_level_set_fast_dist, Check_isolated_negative_lfn, Compute_active_front_masks, &
-        Expand_diagnostic_band
+        Copy_lfnout_to_lfn, Reinit_level_set_fast_dist, Check_isolated_negative_lfn
 
     integer, parameter :: BDY_ENO1 = 10, FAST_DIST_REINIT_FSM = 1
     integer, parameter :: FAR = 0, TRIAL = 1, KNOWN = 2
   contains
 
     !#---------------
-    ! Freeze the Russo-Smereka ring on the entering field. A sign change
-    ! across a face pins both cells. Scale the subcell distance [m] with
-    ! the steepest local gradient to limit overshoot at sharp corners.
-    !#---------------
-    subroutine Compute_rs_interface_mask_and_distance (phi0, mask, D, s, ifms, ifme, jfms, jfme, &
-        ifps, ifpe, jfps, jfpe, dx, dy)
-
-      implicit none
-
-      integer, intent (in) :: ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe
-      real, intent (in) :: dx, dy
-      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: phi0
-      logical, dimension(ifms:ifme, jfms:jfme), intent (out) :: mask
-      real, dimension(ifms:ifme, jfms:jfme), intent (out) :: D
-      integer, dimension(ifms:ifme, jfms:jfme), intent (out) :: s
-
-      integer :: i, j, fallback_count
-      real :: denom_floor_grad, distance_cap, grad0, grad0_x, grad0_y, grad_c, grad_xm, grad_xp, &
-          grad_ym, grad_yp, phi0_c, tiny_lfn
-      logical :: has_opposite
-      character (len = 256) :: msg
-
-
-      distance_cap = 1.5 * max (dx, dy)
-      tiny_lfn = 1.0e-12 * max (dx, dy)
-      denom_floor_grad = 1.0e-10
-      mask = .false.
-      D = 0.0
-      s = 0
-      fallback_count = 0
-
-      do j = jfps - 1, jfpe + 1
-        do i = ifps - 1, ifpe + 1
-          if (phi0(i, j) > tiny_lfn) then
-            s(i, j) = 1
-          else if (phi0(i, j) < -tiny_lfn) then
-            s(i, j) = -1
-          else
-            s(i, j) = 0
-          end if
-        end do
-      end do
-
-      do j = jfps, jfpe
-        do i = ifps, ifpe
-          phi0_c = phi0(i, j)
-          if (s(i, j) == 0) then
-            mask(i, j) = .true.
-            D(i, j) = 0.0
-            cycle
-          end if
-
-          has_opposite = .false.
-          if (s(i - 1, j) == -s(i, j)) has_opposite = .true.
-          if (s(i + 1, j) == -s(i, j)) has_opposite = .true.
-          if (s(i, j - 1) == -s(i, j)) has_opposite = .true.
-          if (s(i, j + 1) == -s(i, j)) has_opposite = .true.
-          if (.not. has_opposite) cycle
-
-          mask(i, j) = .true.
-          if (i > ifms .and. i < ifme) then
-            grad0_x = (phi0(i + 1, j) - phi0(i - 1, j)) / (2.0 * dx)
-          else if (i == ifms) then
-            grad0_x = (phi0(i + 1, j) - phi0(i, j)) / dx
-          else
-            grad0_x = (phi0(i, j) - phi0(i - 1, j)) / dx
-          end if
-
-          if (j > jfms .and. j < jfme) then
-            grad0_y = (phi0(i, j + 1) - phi0(i, j - 1)) / (2.0 * dy)
-          else if (j == jfms) then
-            grad0_y = (phi0(i, j + 1) - phi0(i, j)) / dy
-          else
-            grad0_y = (phi0(i, j) - phi0(i, j - 1)) / dy
-          end if
-
-          grad_c = sqrt (grad0_x * grad0_x + grad0_y * grad0_y)
-          grad_xm = abs (phi0(i, j) - phi0(i - 1, j)) / dx
-          grad_xp = abs (phi0(i + 1, j) - phi0(i, j)) / dx
-          grad_ym = abs (phi0(i, j) - phi0(i, j - 1)) / dy
-          grad_yp = abs (phi0(i, j + 1) - phi0(i, j)) / dy
-          grad0 = max (grad_c, grad_xm, grad_xp, grad_ym, grad_yp)
-          if (grad0 > denom_floor_grad) then
-            D(i, j) = min (abs (phi0_c) / grad0, distance_cap)
-          else
-            D(i, j) = abs (phi0_c)
-            fallback_count = fallback_count + 1
-          end if
-        end do
-      end do
-
-      if (fallback_count > 0) then
-        write (msg, '(a, i0)') 'Compute_rs_interface_mask_and_distance used defensive D_rs fallback for cells=', &
-            fallback_count
-        call Print_message (trim (msg))
-      end if
-
-    end subroutine Compute_rs_interface_mask_and_distance
-
-    ! ***************************************************************************
-
-    ! Expand by one eight-neighbor shell per pass. Only membership crosses
-    ! rank boundaries. A new cell keeps its own sign and entering distance.
-    ! The sign was computed on the entire patch during ring construction.
-    subroutine Expand_rs_ring (ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, cart_comm, width, &
-        phi, pinned, distance)
-
-      implicit none
-
-      integer, intent (in) :: ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, cart_comm, width
-      real, intent (in) :: phi(ifms:ifme, jfms:jfme)
-      logical, intent (in out) :: pinned(ifms:ifme, jfms:jfme)
-      real, intent (in out) :: distance(ifms:ifme, jfms:jfme)
-
-      real, allocatable :: previous(:, :)
-      integer :: i, j, layer
-
-
-      allocate (previous(ifms:ifme, jfms:jfme))
-      do layer = 1, width
-        previous = merge (1.0, 0.0, pinned)
-#ifdef DM_PARALLEL
-        call Do_halo_exchange_with_corners (previous, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-        do j = jfps, jfpe
-          do i = ifps, ifpe
-            if (pinned(i, j)) cycle
-            if (.not. any (previous(i-1:i+1, j-1:j+1) > 0.5)) cycle
-            pinned(i, j) = .true.
-            distance(i, j) = abs (phi(i, j))
-          end do
-        end do
-      end do
-
-    end subroutine Expand_rs_ring
-
-    !#---------------
-    ! Flood fill from the physical boundary through four-connected fuel.
-    ! Diagnose the burned edge with eight neighbors so diagonal contact
-    ! counts even across rank corners. These masks never select a stencil.
-    !#---------------
-    subroutine Compute_active_front_masks (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, ifps, ifpe, jfps, jfpe, &
-        active_front_band_ngp, cart_comm, lfn_field, fuel_index, no_fuel_cat, &
-        active_front_mask, barrier_contact_front_mask, band_mask)
-
-      implicit none
-
-      integer, intent (in) :: ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, ifps, ifpe, jfps, jfpe
-      integer, intent (in) :: active_front_band_ngp, cart_comm
-      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: lfn_field
-      integer, intent (in) :: fuel_index(ifms:ifme, jfms:jfme), no_fuel_cat
-      real, dimension(ifms:ifme, jfms:jfme), intent (out) :: active_front_mask, barrier_contact_front_mask, band_mask
-
-      integer :: di, dj, i, j, shell_width, step
-      real :: global_changed, local_changed, gmax
-      logical :: has_exterior_neighbor, has_positive_neighbor
-      real, dimension(:, :), allocatable :: pos_burnable
-      real, dimension(:, :), allocatable :: exterior_pos_prev, exterior_pos_curr
-      real, dimension(:, :), allocatable :: frontier_prev_pos, frontier_curr_pos, frontier_prev_neg, frontier_curr_neg
-
-
-      shell_width = max (1, active_front_band_ngp)
-
-      allocate (pos_burnable(ifms:ifme, jfms:jfme))
-      allocate (exterior_pos_prev(ifms:ifme, jfms:jfme))
-      allocate (exterior_pos_curr(ifms:ifme, jfms:jfme))
-      allocate (frontier_prev_pos(ifms:ifme, jfms:jfme))
-      allocate (frontier_curr_pos(ifms:ifme, jfms:jfme))
-      allocate (frontier_prev_neg(ifms:ifme, jfms:jfme))
-      allocate (frontier_curr_neg(ifms:ifme, jfms:jfme))
-
-      pos_burnable = 0.0
-      exterior_pos_prev = 0.0
-      exterior_pos_curr = 0.0
-      frontier_prev_pos = 0.0
-      frontier_curr_pos = 0.0
-      frontier_prev_neg = 0.0
-      frontier_curr_neg = 0.0
-      active_front_mask = 0.0
-      barrier_contact_front_mask = 0.0
-      band_mask = 0.0
-
-      ! All external nonburnable codes resolve to the fuel family barrier row.
-      ! Form the derived mask on owned cells so global exterior halos remain defined as zero.
-      do j = jfps, jfpe
-        do i = ifps, ifpe
-          if (lfn_field(i, j) >= 0.0 .and. fuel_index(i, j) /= no_fuel_cat) pos_burnable(i, j) = 1.0
-        end do
-      end do
-#ifdef DM_PARALLEL
-      call Do_halo_exchange_with_corners (pos_burnable, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-
-      ! Flood-fill burnable nonnegative-LFN cells from the global physical-domain boundary.
-      do j = jfps, jfpe
-        do i = ifps, ifpe
-          if (pos_burnable(i, j) > 0.5 .and. &
-              (i == ifds .or. i == ifde .or. j == jfds .or. j == jfde)) exterior_pos_curr(i, j) = 1.0
-        end do
-      end do
-
-      global_changed = 1.0
-      do while (global_changed > 0.5)
-        exterior_pos_prev = exterior_pos_curr
-#ifdef DM_PARALLEL
-        call Do_halo_exchange (exterior_pos_prev, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-        local_changed = 0.0
-        do j = jfps, jfpe
-          do i = ifps, ifpe
-            if (pos_burnable(i, j) < 0.5 .or. exterior_pos_curr(i, j) > 0.5) cycle
-            if (exterior_pos_prev(i - 1, j) > 0.5 .or. exterior_pos_prev(i + 1, j) > 0.5 .or. &
-                exterior_pos_prev(i, j - 1) > 0.5 .or. exterior_pos_prev(i, j + 1) > 0.5) then
-              exterior_pos_curr(i, j) = 1.0
-              local_changed = 1.0
-            end if
-          end do
-        end do
-#ifdef DM_PARALLEL
-        call Max_across_mpi_tasks (local_changed, cart_comm, gmax)
-        global_changed = gmax
-#else
-        global_changed = local_changed
-#endif
-      end do
-
-#ifdef DM_PARALLEL
-      ! Corner values are needed for the eight-neighbor interface classification.
-      call Do_halo_exchange_with_corners (exterior_pos_curr, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-
-      do j = jfps, jfpe
-        do i = ifps, ifpe
-          if (lfn_field(i, j) >= 0.0 .or. fuel_index(i, j) == no_fuel_cat) cycle
-
-          has_positive_neighbor = .false.
-          has_exterior_neighbor = .false.
-          do dj = -1, 1
-            do di = -1, 1
-              if (di == 0 .and. dj == 0) cycle
-              if (pos_burnable(i + di, j + dj) > 0.5) has_positive_neighbor = .true.
-              if (exterior_pos_curr(i + di, j + dj) > 0.5) has_exterior_neighbor = .true.
-            end do
-          end do
-
-          if (has_positive_neighbor) then
-            if (has_exterior_neighbor) then
-              active_front_mask(i, j) = 1.0
-            else
-              barrier_contact_front_mask(i, j) = 1.0
-            end if
-          end if
-        end do
-      end do
-
-#ifdef DM_PARALLEL
-      ! Positive-side seed cells can be owned by a rank adjacent to a burned-side front cell.
-      call Do_halo_exchange_with_corners (active_front_mask, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-
-      do j = jfps, jfpe
-        do i = ifps, ifpe
-          if (active_front_mask(i, j) > 0.5) then
-            band_mask(i, j) = 1.0
-            frontier_curr_neg(i, j) = 1.0
-          else if (pos_burnable(i, j) > 0.5 .and. exterior_pos_curr(i, j) > 0.5) then
-            do dj = -1, 1
-              do di = -1, 1
-                if (di == 0 .and. dj == 0) cycle
-                if (active_front_mask(i + di, j + dj) > 0.5) frontier_curr_pos(i, j) = 1.0
-              end do
-            end do
-            if (frontier_curr_pos(i, j) > 0.5) band_mask(i, j) = 1.0
-          end if
-        end do
-      end do
-
-      do step = 2, shell_width
-        frontier_prev_pos = frontier_curr_pos
-        frontier_curr_pos = 0.0
-#ifdef DM_PARALLEL
-        call Do_halo_exchange (frontier_prev_pos, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-        do j = jfps, jfpe
-          do i = ifps, ifpe
-            if (pos_burnable(i, j) < 0.5 .or. band_mask(i, j) > 0.5) cycle
-            if (frontier_prev_pos(i - 1, j) > 0.5 .or. frontier_prev_pos(i + 1, j) > 0.5 .or. &
-                frontier_prev_pos(i, j - 1) > 0.5 .or. frontier_prev_pos(i, j + 1) > 0.5) then
-              frontier_curr_pos(i, j) = 1.0
-              band_mask(i, j) = 1.0
-            end if
-          end do
-        end do
-
-        frontier_prev_neg = frontier_curr_neg
-        frontier_curr_neg = 0.0
-#ifdef DM_PARALLEL
-        call Do_halo_exchange (frontier_prev_neg, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-        do j = jfps, jfpe
-          do i = ifps, ifpe
-            if (lfn_field(i, j) >= 0.0 .or. fuel_index(i, j) == no_fuel_cat .or. band_mask(i, j) > 0.5 .or. &
-                barrier_contact_front_mask(i, j) > 0.5) cycle
-            if (frontier_prev_neg(i - 1, j) > 0.5 .or. frontier_prev_neg(i + 1, j) > 0.5 .or. &
-                frontier_prev_neg(i, j - 1) > 0.5 .or. frontier_prev_neg(i, j + 1) > 0.5) then
-              frontier_curr_neg(i, j) = 1.0
-              band_mask(i, j) = 1.0
-            end if
-          end do
-        end do
-      end do
-
-      deallocate (pos_burnable, exterior_pos_prev, exterior_pos_curr, frontier_prev_pos, &
-          frontier_curr_pos, frontier_prev_neg, frontier_curr_neg)
-
-    end subroutine Compute_active_front_masks
-
-    !#---------------
-    subroutine Expand_diagnostic_band (ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, active_front_band_ngp, cart_comm, &
-        fire_area_change_rate, fuel_index, no_fuel_cat, band_mask)
-
-      implicit none
-
-      integer, intent (in) :: ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, active_front_band_ngp, cart_comm
-      real, dimension(ifms:ifme, jfms:jfme), intent (in) :: fire_area_change_rate
-      integer, intent (in) :: fuel_index(ifms:ifme, jfms:jfme), no_fuel_cat
-      real, dimension(ifms:ifme, jfms:jfme), intent (out) :: band_mask
-
-      integer :: i, j, step
-      real, dimension(:, :), allocatable :: frontier_prev, frontier_curr
-
-
-      allocate (frontier_prev(ifms:ifme, jfms:jfme))
-      allocate (frontier_curr(ifms:ifme, jfms:jfme))
-      frontier_prev = 0.0
-      frontier_curr = 0.0
-      band_mask = 0.0
-
-      do j = jfps, jfpe
-        do i = ifps, ifpe
-          ! Subcell interpolation can change area over a nonburnable cell.
-          ! Retain every measured seed but expand only into burnable cells.
-          if (abs (fire_area_change_rate(i, j)) > 0.0) then
-            frontier_curr(i, j) = 1.0
-            band_mask(i, j) = 1.0
-          end if
-        end do
-      end do
-
-      do step = 2, max (1, active_front_band_ngp)
-        frontier_prev = frontier_curr
-        frontier_curr = 0.0
-#ifdef DM_PARALLEL
-        call Do_halo_exchange (frontier_prev, ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, 1, cart_comm)
-#endif
-        do j = jfps, jfpe
-          do i = ifps, ifpe
-            if (fuel_index(i, j) == no_fuel_cat .or. band_mask(i, j) > 0.5) cycle
-            if (frontier_prev(i - 1, j) > 0.5 .or. frontier_prev(i + 1, j) > 0.5 .or. &
-                frontier_prev(i, j - 1) > 0.5 .or. frontier_prev(i, j + 1) > 0.5) then
-              frontier_curr(i, j) = 1.0
-              band_mask(i, j) = 1.0
-            end if
-          end do
-        end do
-      end do
-
-      deallocate (frontier_prev, frontier_curr)
-
-    end subroutine Expand_diagnostic_band
-
-    ! ***************************************************************************
-
     subroutine Calc_fuel_left (ims, ime, jms, jme, its, ite, jts, jte, ifs, ife, jfs, jfe, &
         lfn, tign, fuel_time, time_now, dt, fuel_frac, fire_area, fire_area_change_rate, fuel_frac_burnt_dt)
 
@@ -675,6 +303,10 @@
 
     subroutine Check_isolated_negative_lfn (grid, threshold, min_size, max_size, mode)
 
+#ifdef DM_PARALLEL
+      use mpi, only : MPI_Comm_rank, MPI_SUCCESS
+#endif
+
       implicit none
 
       type (state_fire_t), intent (in out) :: grid
@@ -690,7 +322,10 @@
       integer, dimension(:), allocatable :: queue_i, queue_j
       real :: detection_flag, detection_sum, global_location_i, global_location_j, global_size_value
       real :: location_i, location_j, size_value, threshold_value
-      integer :: mode_value
+      integer :: mode_value, rank
+#ifdef DM_PARALLEL
+      integer :: ierr
+#endif
 
 
       threshold_value = 0.0
@@ -801,16 +436,22 @@
 #endif
 
       if (detection_sum > 0.0) then
-        write (msg, '(a, i6, a, i6, a, i6, a)') 'Isolated negative LFN cluster (size', int (global_size_value), ') near (i=', &
-            int (global_location_i), ', j=', int (global_location_j), ').'
+        ! Report once per affected step on the fire communicator. Time is the
+        ! physical step endpoint [s]. The scheduled calendar clock is unchanged.
+        rank = 0
+#ifdef DM_PARALLEL
+        call MPI_Comm_rank (grid%cart_comm, rank, ierr)
+        if (ierr /= MPI_SUCCESS) call Stop_simulation ('Cannot select cluster reporting rank')
+#endif
+        write (msg, '(a,i0,a,es16.8,a,i0,a,i0,a,i0,a)') 'Isolated negative LFN cluster step=', grid%itimestep, &
+            ' time_s=', grid%itimestep * grid%dt, ' i=', int (global_location_i), ' j=', int (global_location_j), &
+            ' size=', int (global_size_value), ' stage=before_prescribed_ignition'
         if (mode_value == 1) then
-          ! Only a fatal detection needs an unscheduled diagnostic snapshot.
           call grid%Update_current_datetime ()
           call grid%Save_state ()
-          call Stop_simulation (trim (msg))
-        else
-          msg = trim (msg) // ' Continuing in report-only mode.'
-          call Print_message (trim (msg))
+          call Stop_simulation (trim (msg), report_comm=grid%cart_comm)
+        else if (rank == 0) then
+          call Print_message (trim (msg) // ' Continuing in report-only mode.')
         end if
       end if
 
@@ -1056,7 +697,6 @@
       call Reduce_propagation_stage (3, cart_comm, dx, dy, tbound_min, tbound3, lfn_diag%enabled, &
           grad_norm_residual_sq_sum, grad_norm_residual_sq_sum_band, np_band)
       ! The kinematic residual uses the final stage and owned cells only.
-      if (lfn_diag%enabled) lfn_diag%lfn_tend(ifps:ifpe, jfps:jfpe) = tend(ifps:ifpe, jfps:jfpe)
 
       !$OMP PARALLEL DO   &
       !$OMP PRIVATE (ij, i, j, ifts, ifte, jfts, jfte)
@@ -1122,11 +762,8 @@
       real, intent (in) :: reinit_pseudot_coef, reinit_pseudot_rate, reinit_pseudot_cfl, dx, dy, ts, dt
       type (lfn_diag_t), intent (in out) :: lfn_diag
 
-      logical, allocatable :: mask_rs(:, :)
-      integer, allocatable :: s_rs(:, :)
-      real, allocatable :: distance_rs(:, :)
-      real :: entering_lfn, dt_s, dt_s_cfl, max_stable_dt, max_stable_rate, min_grid_spacing, threshold_hlu, &
-          local_sign_flip_count, total_sign_flip_count
+      type (rs_pinning_t) :: pinning
+      real :: dt_s, dt_s_cfl, max_stable_dt, max_stable_rate, min_grid_spacing, threshold_hlu
       integer :: nts, i, j, ij, ifts, ifte, jfts, jfte, min_stable_iter
       character (len = 256) :: msg
 
@@ -1168,24 +805,10 @@
       end do
       !$OMP END PARALLEL DO
 
-      ! The unmodified lfn_out remains available for sign checks through
-      ! the last stage. lfn_s3 has the exchanged and extrapolated stencil.
-      ! Keep workspace local to this domain and independent of output flags.
-      allocate (mask_rs(ifms:ifme, jfms:jfme), distance_rs(ifms:ifme, jfms:jfme), s_rs(ifms:ifme, jfms:jfme))
-      if (fire_upwinding_reinit == 5) then
-        call Compute_rs_interface_mask_and_distance (lfn_s3, mask_rs, distance_rs, s_rs, ifms, ifme, jfms, jfme, &
-            ifps, ifpe, jfps, jfpe, dx, dy)
-        if (reinit_rs_buffer_ngp > 0) call Expand_rs_ring (ifms, ifme, jfms, jfme, ifps, ifpe, jfps, jfpe, &
-            cart_comm, reinit_rs_buffer_ngp, lfn_s3, mask_rs, distance_rs)
-      else
-        mask_rs = .false.
-        distance_rs = 0.0
-        s_rs = 0
-      end if
-      if (lfn_diag%enabled) then
-        lfn_diag%rs_interface_mask = merge (1.0, 0.0, mask_rs)
-        lfn_diag%rs_distance = distance_rs
-      end if
+      ! Freeze the exchanged entry field once. Other schemes allocate no
+      ! pinning arrays. The local object expires when this solve returns.
+      if (fire_upwinding_reinit == REINIT_RS) call pinning%Initialize (lfn_s3, ifms, ifme, jfms, jfme, &
+          ifps, ifpe, jfps, jfpe, dx, dy, cart_comm, reinit_rs_buffer_ngp, lfn_diag)
 
       min_grid_spacing = min (dx, dy)
       ! A rate [m s-1] specifies the total pseudo-distance per physical
@@ -1226,7 +849,7 @@
           call Advance_ls_reinit (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
               ifts, ifte, jfts, jfte, dx, dy, dt_s, threshold_hlu, &
               lfn_s0, lfn_s3, lfn_s1, 1.0 / 3.0, &
-              fire_upwinding_reinit, lfn_diag, mask_rs, distance_rs, s_rs, lfn_s3)
+              fire_upwinding_reinit, lfn_diag, pinning, lfn_s3)
         end do
         !$OMP END PARALLEL DO
  
@@ -1259,7 +882,7 @@
           call Advance_ls_reinit (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
               ifts, ifte, jfts, jfte, dx, dy, dt_s, threshold_hlu, &
               lfn_s0, lfn_s1, lfn_s2, 1.0 / 2.0, &
-              fire_upwinding_reinit, lfn_diag, mask_rs, distance_rs, s_rs, lfn_s3)
+              fire_upwinding_reinit, lfn_diag, pinning, lfn_s3)
         end do
         !$OMP END PARALLEL DO
 
@@ -1292,7 +915,7 @@
           call Advance_ls_reinit (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
               ifts, ifte, jfts, jfte, dx, dy, dt_s, threshold_hlu, &
               lfn_s0, lfn_s2, lfn_s3, 1.0, &
-              fire_upwinding_reinit, lfn_diag, mask_rs, distance_rs, s_rs)
+              fire_upwinding_reinit, lfn_diag, pinning)
         end do
         !$OMP END PARALLEL DO
 
@@ -1314,6 +937,29 @@
         !$OMP END PARALLEL DO
       end do Loop_iter
 
+      call Finish_reinitialization (ifms, ifme, jfms, jfme, num_tiles, i_start, i_end, j_start, j_end, &
+          cart_comm, fire_upwinding_reinit, lfn_in, lfn_s3, lfn_out)
+
+    end subroutine Reinit_level_set
+
+    !#---------------
+    ! Apply the retreat rule to the final stage on owned cells only.
+    ! lfn_in is the old physical state. lfn_out still holds the PDE entry
+    ! field, so sign reversals measure reinitialization alone.
+    subroutine Finish_reinitialization (ifms, ifme, jfms, jfme, num_tiles, i_start, i_end, j_start, j_end, &
+        cart_comm, fire_upwinding_reinit, lfn_in, lfn_s3, lfn_out)
+
+      implicit none
+
+      integer, intent (in) :: ifms, ifme, jfms, jfme, num_tiles, cart_comm, fire_upwinding_reinit
+      integer, intent (in) :: i_start(num_tiles), i_end(num_tiles), j_start(num_tiles), j_end(num_tiles)
+      real, intent (in) :: lfn_in(ifms:ifme, jfms:jfme), lfn_s3(ifms:ifme, jfms:jfme)
+      real, intent (in out) :: lfn_out(ifms:ifme, jfms:jfme)
+
+      integer :: ij, i, j
+      real :: entering_lfn, local_sign_flip_count, total_sign_flip_count
+      character (len = 128) :: msg
+
       ! Method 5 prevents retreat only where the old physical front
       ! already burned. Count crossings against the entering PDE field,
       ! excluding exact zeros and all halo cells.
@@ -1324,7 +970,7 @@
           do i = i_start(ij), i_end(ij)
             entering_lfn = lfn_out(i, j)
             lfn_out(i, j) = lfn_s3(i, j)
-            if (fire_upwinding_reinit /= 5 .or. lfn_in(i, j) < 0.0) &
+            if (fire_upwinding_reinit /= REINIT_RS .or. lfn_in(i, j) < 0.0) &
                 lfn_out(i, j) = min (lfn_out(i, j), lfn_in(i, j))
             if ((entering_lfn > 0.0 .and. lfn_out(i, j) < 0.0) .or. &
                 (entering_lfn < 0.0 .and. lfn_out(i, j) > 0.0)) local_sign_flip_count = local_sign_flip_count + 1.0
@@ -1341,12 +987,13 @@
       write (msg, '(a, i0)') 'Reinit sign-flip count (pre vs post reinit)=', nint (total_sign_flip_count)
       call Print_message (trim (msg))
 
-    end subroutine Reinit_level_set
+    end subroutine Finish_reinitialization
 
+    !#---------------
     subroutine Advance_ls_reinit (ifms, ifme, jfms, jfme, ifds, ifde, jfds, jfde, &
         ifts, ifte, jfts, jfte, dx, dy, dt_s, threshold_hlu, lfn_s0, &
         lfn_curr, lfn_fin, rk_coeff, fire_upwinding_reinit, lfn_diag, &
-        mask_rs, distance_rs, s_rs, lfn_ini)
+        pinning, lfn_ini)
 
       ! Calculates right-hand-side forcing and advances a RK-stage the level-set reinitialization PDE
 
@@ -1357,9 +1004,7 @@
       integer, intent (in) :: fire_upwinding_reinit
       real, dimension (ifms:ifme, jfms:jfme), intent (in) :: lfn_s0, lfn_curr
       real, intent (in), optional :: lfn_ini(ifms:ifme, jfms:jfme)
-      logical, dimension (ifms:ifme, jfms:jfme), intent (in) :: mask_rs
-      real, dimension (ifms:ifme, jfms:jfme), intent (in) :: distance_rs
-      integer, dimension (ifms:ifme, jfms:jfme), intent (in) :: s_rs
+      type (rs_pinning_t), intent (in) :: pinning
       real, dimension (ifms:ifme, jfms:jfme), intent (in out) :: lfn_fin
       real, intent (in) :: dx, dy, dt_s, threshold_hlu, rk_coeff
       type (lfn_diag_t), intent (in out) :: lfn_diag
@@ -1448,7 +1093,7 @@
                   diff2y = Select_eno (diffLy, diffRy)
                 endif
 
-              case (5)
+              case (REINIT_RS)
                 diffLx = (lfn_curr(i, j) - lfn_curr(i - 1, j)) / dx
                 diffLy = (lfn_curr(i, j) - lfn_curr(i, j - 1)) / dy
                 diffRx = (lfn_curr(i + 1, j) - lfn_curr(i, j)) / dx
@@ -1489,8 +1134,8 @@
           end if
           if (.not. grad_precomputed) grad = sqrt (diff2x * diff2x + diff2y * diff2y)
           if (lfn_diag%enabled) lfn_diag%grad_norm_reinit(i, j) = grad
-          if (fire_upwinding_reinit == 5 .and. mask_rs(i, j)) then
-            tend_r = -real (s_rs(i, j)) * (abs (lfn_curr(i, j)) - distance_rs(i, j)) / dx
+          if (fire_upwinding_reinit == REINIT_RS) then
+            tend_r = pinning%Calc_tendency (i, j, lfn_curr(i, j), dx, lfn_s0(i, j), grad)
           else
             tend_r = lfn_s0(i, j) * (1.0 - grad)
           end if
@@ -1765,9 +1410,14 @@
             end if
           end if
 
-          ! Normalize the directional derivatives directly for every method.
-          ! Squaring the rounded Hamiltonian norm changes the wind projection.
-          normal_scale = sqrt (norm_dx ** 2.0 + norm_dy ** 2.0 + EPS)
+          ! Only Godunov propagation separates the signed normal from the
+          ! Hamiltonian magnitude. Keep the rounded gradient in all other
+          ! schemes to preserve the established wind and slope projections.
+          if (fire_upwinding == 4) then
+            normal_scale = sqrt (norm_dx ** 2.0 + norm_dy ** 2.0 + EPS)
+          else
+            normal_scale = sqrt (grad ** 2.0 + EPS)
+          end if
           nvx = norm_dx / normal_scale
           nvy = norm_dy / normal_scale
 

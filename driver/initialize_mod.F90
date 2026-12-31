@@ -6,7 +6,6 @@
     use geogrid_mod, only : geogrid_t
     use wrfdata_mod, only : wrfdata_t
     use fire_driver_mod, only : Init_fire_components
-    use fire_model_mod, only : Sweep_initial_perimeter
     use stderrout_mod, only: Print_message, Stop_simulation
 #ifdef DM_PARALLEL
     use mpi_mod, only : Convert_mpi_comm_to_f08
@@ -122,11 +121,6 @@
       end if
 
       call Init_fire_components (grid, config_flags)
-      ! At cold start only a zero-time perimeter is active. A restart loads its
-      ! saved geometry below, including whether activation has already occurred.
-      if (.not. config_flags%restart .and. config_flags%fire_is_real_perim .and. &
-          grid%fire_perimeter_ignited .and. config_flags%fast_dist_reinit_at_startup) &
-          call Sweep_initial_perimeter (grid)
 
       if (present (wrf) .and. .not. config_flags%restart) then
         if (DEBUG_LOCAL) call Print_message ('    Initializing atmospheric state')

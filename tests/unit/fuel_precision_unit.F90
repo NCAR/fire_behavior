@@ -61,14 +61,25 @@ program fuel_precision_unit
   if (abs(burnt_sum - (1.0_REAL64 - grid%fuel_frac(3,3))) > 1.0e-14_REAL64) &
       error stop 'consumed and remaining fuel are inconsistent'
 
+  !#---------------
+  ! Vary the previous geometric fraction while holding the present stencil
+  ! uniform. A quarter-cell change in 0.25 s gives a signed rate of 1 s-1.
+  ! Reset fuel independently because the diagnostic measures geometry.
+  fire_area = 0.75
+  grid%fuel_frac = 1.0_REAL64
+  call Calc_fuel_left (1,5,1,5,3,3,3,3,3,3,3,3,lfn,tign,fuel_time,time_now, &
+      dt,grid%fuel_frac,fire_area,fire_area_change_rate,grid%fuel_frac_burnt_dt)
+  if (fire_area_change_rate(3,3) /= 1.0) error stop 'positive fire area rate differs'
+
   ! The same routine must leave unignited fuel exactly intact.
-  fire_area = 0.0
+  fire_area = 0.25
   lfn = 1.0
   grid%fuel_frac = 1.0_REAL64
   call Calc_fuel_left(1,5,1,5,3,3,3,3,3,3,3,3,lfn,tign,fuel_time,time_now, &
       dt,grid%fuel_frac,fire_area,fire_area_change_rate,grid%fuel_frac_burnt_dt)
   if (grid%fuel_frac(3,3) /= 1.0_REAL64 .or. grid%fuel_frac_burnt_dt(3,3) /= 0.0_REAL64) &
       error stop 'unignited cell consumed fuel'
+  if (fire_area_change_rate(3,3) /= -1.0) error stop 'negative fire area rate differs'
 
   !-------------------------------------------------------------------------------
   ! Two cells each consume 0.25 kg dry fuel per square metre over 2 s.

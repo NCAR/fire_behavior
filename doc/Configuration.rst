@@ -187,6 +187,10 @@ output fields retain their existing single-precision NetCDF representation.
      10: Hybrid WENO5/ENO1 with a cosine transition from WENO5 to ENO1
      across the outer half of the LFN-distance band.
 
+   Option 4 normalizes the signed components directly for wind and slope.
+   Other options use the square of the rounded gradient magnitude before
+   adding the regularization constant to preserve their arithmetic.
+
 ``fire_viscosity``: *real* (Default: ``0.4``)
    Artificial viscocity in :term:`level-set method` away from the near-front region.
 
@@ -244,7 +248,7 @@ output fields retain their existing single-precision NetCDF representation.
    threshold, and ENO1 beyond it. The condition is recalculated from the
    current LFN at every Runge-Kutta stage. Reinitialization options 3 and 4
    use the same parameter for their established LFN-distance stencil
-   selection. This numerical control is independent of ``use_active_front``.
+   selection. These numerical stencils are independent of diagnostic output.
 
 ``fast_dist_reinit_at_startup``: *logical* (Default: ``.false.``)
    Sweep the observed perimeter once when it becomes active. A zero-time
@@ -505,17 +509,15 @@ output fields retain their existing single-precision NetCDF representation.
    combined rate of spread remains independently controlled by
    ``ros_cap_value``.
 
-``output_level``: *integer* (Default: ``0``)
-   Developer-facing output selector in the ``devel`` namelist block. Values
-   greater than 0 add these fields to NetCDF output:
+The standard history includes ``fire_area_change_rate`` [s-1], the signed
+change in burned-area fraction over the last physical fire timestep divided
+by that timestep. It starts at zero and includes prescribed ignition.
+Subcell geometry can change in a zero-load cell without any combustion.
+An output interval spanning several steps samples only the final step.
 
-   * ``ros`` is the modeled rate of spread [m s-1] evaluated from the local
-     wind, terrain, fuel, and final propagation-stage level-set normal.
-   * ``fire_area_change_rate`` is the signed model-timestep change in the
-     dimensionless burned-area fraction [s-1]. The initial output is zero
-     because no model advance has occurred. Area introduced during the first
-     advance by prescribed ignition or real-perimeter initialization is
-     included in the rate.
+``output_level``: *integer* (Default: ``0``)
+   Positive values in the ``devel`` block add ``ros``, the instantaneous
+   spread rate [m s-1] using the final propagation-stage normal.
 
 ``lfn_diag``: *integer* (Default: ``0``)
    Developer-facing level-set diagnostic selector in the ``devel`` namelist
@@ -523,27 +525,6 @@ output fields retain their existing single-precision NetCDF representation.
    value of 1 allocates the diagnostic fields and adds them to NetCDF output,
    independently of ``output_level``:
 
-   * ``active_front_mask`` identifies burned, burnable interface cells that
-     touch exterior-connected nonnegative-LFN burnable space when
-     ``use_active_front=.true.``. Exterior connectivity is four-neighbor and
-     interface contact is eight-neighbor. The field is zero when the option is
-     false.
-   * ``barrier_contact_front_mask`` identifies burned, burnable interface
-     cells that touch only trapped nonnegative-LFN burnable pockets when
-     ``use_active_front=.true.``. It is zero when that option is false.
-   * ``band_mask`` is the diagnostic support band selected by
-     ``use_active_front`` and expanded according to
-     ``active_front_band_ngp``. In exact mode, the width-0/1 seed contains the
-     burned-side active-front cells and their eight-neighbor exterior
-     nonnegative-LFN burnable cells. Larger widths add four-neighbor layers on
-     both sides, excluding barrier-contact cells from burned-side expansion.
-   * ``ros_lfn_error_front`` is the kinematic rate-of-spread residual [m s-1]
-     calculated from the final-stage level-set tendency, propagation-stage
-     gradient norm, and modeled rate of spread where the gradient norm is
-     numerically resolvable. Its support is the exact pre-reinitialization
-     active-front mask when reinitialization occurs in exact-mask mode, the
-     exact final active-front mask when it does not, or the area-change band
-     in local diagnostic mode.
    * ``grad_norm_ls`` is the propagation-stage level-set gradient norm.
    * ``grad_norm_reinit`` is the gradient norm from PDE reinitialization.
    * ``lfn_pre_reinit_dbg`` and ``lfn_post_reinit_dbg`` are the level-set
@@ -555,36 +536,6 @@ output fields retain their existing single-precision NetCDF representation.
      ring uses the capped subcell estimate; optional buffer cells use the
      entering ``abs(lfn)``. The field is zero outside ``rs_interface_mask`` and
      when Russo-Smereka construction is disabled.
-
-``use_active_front``: *logical* (Default: ``.false.``)
-   Diagnostic-only selector in the ``devel`` namelist block. It is read when
-   ``devel_opt > 0``, requires ``lfn_diag=1``, and never selects a propagation
-   or reinitialization stencil. For both fuel families, codes 14, 91, 92,
-   93, 98 and 99 identify nonburnable cells. They block exterior connectivity
-   and are excluded from both front masks and from band expansion.
-
-   When false, ``band_mask`` is seeded exactly where
-   ``abs(fire_area_change_rate) > 0`` and expanded with
-   ``max(0, active_front_band_ngp - 1)`` four-neighbor passes. Every seed is
-   retained, including seeds in nonburnable cells where subcell area
-   changed. This path performs no exterior-connectivity calculation or
-   global convergence loop.
-
-   When true, the model diagnoses the exterior-connected active front and
-   barrier-contact interface. A timestep with fast-distance or PDE
-   reinitialization computes the exact masks before and after reinitialization;
-   a timestep without reinitialization computes them once on the final LFN.
-   The saved masks follow the final LFN after prescribed ignition. With
-   ``fire_print_msg > 1``, the model reports the exact connectivity-call count
-   for each physical timestep. The initial output contains zero masks and zero
-   ``ros_lfn_error_front`` because no physical timestep has occurred.
-
-``active_front_band_ngp``: *integer* (Default: ``4``)
-   Nonnegative diagnostic-band width in grid points in the ``devel`` namelist
-   block. Values 0 and 1 retain the selected seed; each larger value adds one
-   bounded four-neighbor layer per additional grid point. This option controls
-   only ``band_mask`` when ``lfn_diag=1`` and does not affect propagation,
-   artificial viscosity, or reinitialization.
 
 Each PDE reinitialization also logs the number of strict nonzero sign reversals
 between the entering and final level-set fields. If the Russo-Smereka distance
@@ -602,8 +553,13 @@ reports its local fallback count; those cells use the entering ``abs(lfn)``.
      1: save one diagnostic snapshot at the step endpoint and stop.
         This state precedes ignition insertion, consumption and flux updates.
 
-     2: report the component size and location and continue the simulation
-        with the regular history schedule
+     2: log the detection and continue with the regular history schedule.
+
+   Each affected step produces one cluster message across the fire
+   communicator. It gives the step number, physical endpoint time in seconds,
+   first detected cell indices of the selected cluster, size in cells and
+   detection stage. A persistent cluster may be reported on successive steps.
+   Continuing simulations write no additional history at detection.
 
    Enabled modes allocate search work arrays, scan the local physical domain,
    and perform MPI reductions every model timestep. Report-only mode therefore

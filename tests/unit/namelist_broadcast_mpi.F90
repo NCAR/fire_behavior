@@ -34,8 +34,6 @@ program namelist_broadcast_mpi
     config%fire_upwinding = 4
     config%fire_upwinding_reinit = 5
     config%lfn_diag = 1
-    config%use_active_front = .true.
-    config%active_front_band_ngp = 3
     config%reinit_rs_buffer_ngp = 2
     config%reinit_pseudot_rate = 1.25
     config%reinit_pseudot_cfl = 0.25
@@ -52,7 +50,7 @@ program namelist_broadcast_mpi
       config%reinit_rs_buffer_ngp /= 2 .or. config%reinit_pseudot_rate /= 1.25 .or. &
       config%reinit_pseudot_cfl /= 0.25 .or. .not. config%fast_dist_reinit_at_startup) &
       error stop 'level-set options differ across ranks'
-  if (config%lfn_diag /= 1 .or. .not. config%use_active_front .or. config%active_front_band_ngp /= 3) &
+  if (config%lfn_diag /= 1) &
       error stop 'diagnostic options differ across ranks'
   if (config%ros_cap_value /= 3.5 .or. config%rothermel_wind_speed_cap /= 18.0) &
       error stop 'spread limits differ across ranks'

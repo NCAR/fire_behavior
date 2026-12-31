@@ -1,26 +1,24 @@
 program level_set_unit
 
-  ! A small Cartesian patch separates subcell pinning, topological
-  ! connectivity and spread limits from atmospheric interpolation.
+  ! A small Cartesian patch separates subcell pinning and spread limits from atmospheric interpolation.
 #ifdef DM_PARALLEL
   ! Match the integer communicator interface in state_mod. Cray MPI
   ! supplies MPI_Cart_create as an external in this Fortran binding.
   use mpi
 #endif
 
-  use level_set_mod, only : Compute_active_front_masks, Expand_diagnostic_band, Reinit_level_set
+  use level_set_mod, only : Reinit_level_set
   use ros_wrffire_mod, only : ros_wrffire_t
-  use state_mod, only : lfn_diag_t, N_POINTS_IN_HALO
+  use lfn_diagnostics_mod, only : lfn_diag_t
+  use state_mod, only : N_POINTS_IN_HALO
 
   implicit none
 
   integer, parameter :: N = 32, LO = 1 - N_POINTS_IN_HALO, HI = N + N_POINTS_IN_HALO
-  integer, parameter :: BARRIER = 41
   integer :: cart_comm, i
-  integer :: rows(LO:HI, LO:HI)
-  real, dimension(LO:HI, LO:HI) :: phi, active, trapped, band, area_rate
+  real, dimension(LO:HI, LO:HI) :: phi, with_diagnostics
   real, dimension(LO:HI, LO:HI) :: prior, stage, s0, s1, s2, s3, tign
-  type (lfn_diag_t) :: diagnostics
+  type (lfn_diag_t) :: diagnostics, disabled
   type (ros_wrffire_t) :: spread
   real :: capped, unlimited
 #ifdef DM_PARALLEL
@@ -33,32 +31,6 @@ program level_set_unit
 #else
   cart_comm = 0
 #endif
-
-  !#---------------
-  ! A positive pocket in a burned square has no four-neighbor path to the
-  ! exterior. Opening a channel of burnable cells must change its classification.
-  ! A nonburnable row blocks the channel even when its level set is positive.
-  !#---------------
-  rows = 1
-  phi = 1.0
-  phi(10:22, 10:22) = -1.0
-  phi(16, 10:16) = 1.0
-  rows(16, 12) = BARRIER
-  call Diagnose_front ()
-  if (active(10, 10) /= 1.0 .or. trapped(16, 17) /= 1.0) error stop 'exterior or pocket misclassified'
-  if (active(16, 17) /= 0.0 .or. band(16, 12) /= 0.0) error stop 'front crossed a barrier'
-  rows(16, 12) = 1
-  call Diagnose_front ()
-  if (active(16, 17) /= 1.0 .or. trapped(16, 17) /= 0.0) error stop 'open channel disconnected'
-
-  ! An area change on a nonburnable row is a valid subcell seed. A second
-  ! barrier next to it must remain outside the single added shell.
-  area_rate = 0.0
-  area_rate(16, 16) = -0.25
-  rows(16:17, 16) = BARRIER
-  call Expand_diagnostic_band (LO, HI, LO, HI, 1, N, 1, N, 2, cart_comm, area_rate, rows, BARRIER, band)
-  if (sum (band(1:N, 1:N)) /= 4.0 .or. band(16, 16) /= 1.0 .or. band(17, 16) /= 0.0) &
-      error stop 'area-change seed or shell incorrect'
 
   !#---------------
   ! An inclined level set with slope two crosses halfway between columns.
@@ -79,6 +51,16 @@ program level_set_unit
   if (diagnostics%rs_distance(15, 16) /= 3.0 .or. diagnostics%rs_interface_mask(14, 16) /= 0.0) &
       error stop 'pinning buffer expanded too far'
   if (phi(16, 16) /= prior(16, 16) .or. phi(17, 16) >= prior(17, 16)) error stop 'signed no-retreat rule failed'
+
+  !#---------------
+  ! Repeat the same solve without diagnostic storage. A dependency on
+  ! optional snapshots would change physical values or read unallocated data.
+  with_diagnostics = phi
+  phi = prior
+  call Reinit_level_set (2, [1, 17], [16, N], [1, 1], [N, N], LO, HI, LO, HI, &
+      1, N, 1, N, 0.0, 1.0, 1.0, 1.0, 5, 2, 4, prior, stage, s0, s1, s2, s3, phi, tign, &
+      cart_comm, 1, N, 1, N, 0.0001, 0.2, 0.5, 1, disabled)
+  if (any (phi(1:N, 1:N) /= with_diagnostics(1:N, 1:N))) error stop 'diagnostics changed pinning'
 
   !#---------------
   ! The wind limit bounds the Rothermel enhancement before the separate
@@ -109,15 +91,6 @@ program level_set_unit
   print *, 'level-set checks passed'
 
 contains
-
-  subroutine Diagnose_front ()
-
-    implicit none
-
-    call Compute_active_front_masks (LO, HI, LO, HI, 1, N, 1, N, 1, N, 1, N, 2, cart_comm, &
-        phi, rows, BARRIER, active, trapped, band)
-
-  end subroutine Diagnose_front
 
   real function Wind_spread (wind) result (return_value)
 

@@ -14,6 +14,7 @@
     use geogrid_mod, only : geogrid_t
     use ignition_line_mod, only : ignition_line_t
     use interp_mod, only : VINTERP_WINDS_FROM_3D_WINDS, VINTERP_WINDS_FROM_10M_WINDS
+    use lfn_diagnostics_mod, only : lfn_diag_t
     use namelist_mod, only : namelist_t
     use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, Add_netcdf_var_mpi, &
         NAME_DIM_X, NAME_DIM_Y, NF90_FILL_FLOAT
@@ -28,30 +29,13 @@
 
     private
 
-    public :: lfn_diag_t, state_fire_t, N_POINTS_IN_HALO, Init_event_clock
+    public :: state_fire_t, N_POINTS_IN_HALO, Init_event_clock
 
     integer, parameter :: INIT_MODE_NONE = 0, INIT_MODE_GEOGRID = 1, INIT_MODE_WRF = 2, INIT_MODE_IDEAL = 3, INIT_MODE_RESTART = 4
 
     integer, parameter :: N_POINTS_IN_HALO = 5, N_DIMS = 2
     logical, dimension(2), parameter :: PERIODS = [ .false., .false. ]
     logical, parameter :: REORDER = .true. ! Allow MPI recording tasks for performance
-
-    type :: lfn_diag_t
-      logical :: enabled = .false.
-      real, dimension(:, :), allocatable :: grad_norm_ls ! propagation-stage level-set gradient norm
-      real, dimension(:, :), allocatable :: grad_norm_reinit ! reinitialization-stage level-set gradient norm
-      real, dimension(:, :), allocatable :: lfn_tend ! total level-set tendency at the final Runge-Kutta stage
-      real, dimension(:, :), allocatable :: lfn_pre_reinit ! level-set field before reinitialization
-      real, dimension(:, :), allocatable :: lfn_post_reinit ! level-set field after reinitialization
-      real, dimension(:, :), allocatable :: rs_interface_mask ! frozen Russo-Smereka interface ring used for pinning
-      real, dimension(:, :), allocatable :: rs_distance ! frozen subcell Russo-Smereka distance on the pinned ring
-      real, dimension(:, :), allocatable :: active_front_mask ! exact exterior-connected fire-front mask
-      real, dimension(:, :), allocatable :: barrier_contact_front_mask ! burned interface excluded from the active front
-      real, dimension(:, :), allocatable :: band_mask ! diagnostic band around the inferred or exact fire front
-      real, dimension(:, :), allocatable :: ros_lfn_error_front ! kinematic ROS residual within the diagnostic front band
-    contains
-      procedure :: Allocate_vars => Allocate_lfn_diag_vars
-    end type lfn_diag_t
 
     type :: state_fire_t
       integer :: ifds, ifde, jfds, jfde, kfds, kfde, ifms, ifme, jfms, jfme, kfms, kfme, &
@@ -177,6 +161,13 @@
     end type state_fire_t
 
     interface
+      module subroutine Ignite_fire_perimeter (this, activation_time, sweep_at_startup)
+        implicit none
+        class (state_fire_t), intent (in out) :: this
+        real, intent (in) :: activation_time
+        logical, intent (in) :: sweep_at_startup
+      end subroutine Ignite_fire_perimeter
+
       module function Build_restart_file_name (restart_datetime) result (file_restart)
         character (len = *), intent (in) :: restart_datetime
         character (len = :), allocatable :: file_restart
@@ -217,42 +208,6 @@
     end interface
 
   contains
-
-    subroutine Allocate_lfn_diag_vars (this, ifms, ifme, jfms, jfme)
-
-      implicit none
-
-      class (lfn_diag_t), intent (in out) :: this
-      integer, intent (in) :: ifms, ifme, jfms, jfme
-
-
-      if (.not. this%enabled) return
-
-      allocate (this%grad_norm_ls(ifms:ifme, jfms:jfme))
-      allocate (this%grad_norm_reinit(ifms:ifme, jfms:jfme))
-      allocate (this%lfn_tend(ifms:ifme, jfms:jfme))
-      allocate (this%lfn_pre_reinit(ifms:ifme, jfms:jfme))
-      allocate (this%lfn_post_reinit(ifms:ifme, jfms:jfme))
-      allocate (this%rs_interface_mask(ifms:ifme, jfms:jfme))
-      allocate (this%rs_distance(ifms:ifme, jfms:jfme))
-      allocate (this%active_front_mask(ifms:ifme, jfms:jfme))
-      allocate (this%barrier_contact_front_mask(ifms:ifme, jfms:jfme))
-      allocate (this%band_mask(ifms:ifme, jfms:jfme))
-      allocate (this%ros_lfn_error_front(ifms:ifme, jfms:jfme))
-
-      this%grad_norm_ls = 0.0
-      this%grad_norm_reinit = 0.0
-      this%lfn_tend = 0.0
-      this%lfn_pre_reinit = 0.0
-      this%lfn_post_reinit = 0.0
-      this%rs_interface_mask = 0.0
-      this%rs_distance = 0.0
-      this%active_front_mask = 0.0
-      this%barrier_contact_front_mask = 0.0
-      this%band_mask = 0.0
-      this%ros_lfn_error_front = 0.0
-
-    end subroutine Allocate_lfn_diag_vars
 
     subroutine Allocate_vars (this, ifms, ifme, jfms, jfme)
 
@@ -712,7 +667,8 @@
 
           if (config_flags%fire_is_real_perim) then
             if (allocated (geogrid%lfn_init)) then
-              call this%Init_fire_perimeter (geogrid%lfn_init, config_flags%fire_ignition_start_time1)
+              call this%Init_fire_perimeter (geogrid%lfn_init, config_flags%fire_ignition_start_time1, &
+                  config_flags%fast_dist_reinit_at_startup)
             else
               call Stop_simulation ('Attempting to initialize fire from a supplied perimeter without initialization data')
             end if
@@ -809,13 +765,14 @@
 
     end subroutine Init_ignition_lines
 
-    subroutine Init_fire_perimeter (this, lfn_initial, activation_time)
+    subroutine Init_fire_perimeter (this, lfn_initial, activation_time, sweep_at_startup)
 
       implicit none
 
       class (state_fire_t), intent (in out) :: this
       real, dimension(:, :), intent (in) :: lfn_initial
       real, intent (in) :: activation_time
+      logical, intent (in) :: sweep_at_startup
 
       real :: ignition_time
       character (len = 160) :: msg
@@ -836,28 +793,9 @@
       this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe) = lfn_initial
       this%fire_perimeter_ignited = .false.
       ! A zero-time perimeter must already be present in the initial output.
-      if (ignition_time == 0.0) call this%Ignite_fire_perimeter (0.0)
+      if (ignition_time == 0.0) call this%Ignite_fire_perimeter (0.0, sweep_at_startup)
 
     end subroutine Init_fire_perimeter
-
-    subroutine Ignite_fire_perimeter (this, activation_time)
-
-      implicit none
-
-      class (state_fire_t), intent (in out) :: this
-      real, intent (in) :: activation_time
-
-
-      if (this%fire_perimeter_ignited) return
-
-      this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) = &
-          this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe)
-      where (this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) <= 0.0)
-        this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe) = activation_time
-      end where
-      this%fire_perimeter_ignited = .true.
-
-    end subroutine Ignite_fire_perimeter
 
     subroutine Init_latlons (this, proj, srx, sry)
 
@@ -1183,44 +1121,15 @@
       if (this%output_level > 0) then
         call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
             'ros', this%ros(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'fire_area_change_rate', this%fire_area_change_rate(this%ifps:this%ifpe, this%jfps:this%jfpe))
       end if
 
-      if (this%lfn_diag%enabled) then
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'active_front_mask', this%lfn_diag%active_front_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      ! Signed change over one physical fire step, independent of output cadence.
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_area_change_rate', this%fire_area_change_rate(this%ifps:this%ifpe, this%jfps:this%jfpe), &
+          NF90_FILL_FLOAT, 's-1', 'signed rate of change of fire-area fraction over the fire timestep')
 
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'barrier_contact_front_mask', this%lfn_diag%barrier_contact_front_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'band_mask', this%lfn_diag%band_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'ros_lfn_error_front', this%lfn_diag%ros_lfn_error_front(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'grad_norm_ls', this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
-            'level-set gradient norm used during propagation')
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'grad_norm_reinit', this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
-            'level-set gradient norm used during reinitialization')
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'lfn_pre_reinit_dbg', this%lfn_diag%lfn_pre_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'lfn_post_reinit_dbg', this%lfn_diag%lfn_post_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'rs_interface_mask', this%lfn_diag%rs_interface_mask(this%ifps:this%ifpe, this%jfps:this%jfpe))
-
-        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
-            'rs_distance_dbg', this%lfn_diag%rs_distance(this%ifps:this%ifpe, this%jfps:this%jfpe))
-      end if
+      call this%lfn_diag%Write_history (file_output, this%cfbm_comm, this%nx, this%ny, &
+          this%ifps, this%ifpe, this%jfps, this%jfpe)
 
       if (DEBUG_LOCAL) call Print_message ('Leaving Save_state...')
 
@@ -1364,10 +1273,6 @@
       this%fuel_frac_burnt_dt(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
-      if (this%lfn_diag%enabled) then
-        this%lfn_diag%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-        this%lfn_diag%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-      end if
       ! Fill values mark unavailable atmospheric output; they are not valid FMC inputs.
       ! Atmospheric forcing must replace them before the moisture model advances.
       this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT

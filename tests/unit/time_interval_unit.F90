@@ -100,7 +100,7 @@ program time_interval_unit
         initial_lfn(i,j) = sqrt (real ((i-20)**2 + (j-20)**2)) * grid%dx - 250.0
       end do
     end do
-    call grid%Init_fire_perimeter (initial_lfn, config%fire_ignition_start_time1)
+    call grid%Init_fire_perimeter (initial_lfn, config%fire_ignition_start_time1, .false.)
     call Advance_state (grid, config)
     if (grid%fire_perimeter_ignited .or. any (grid%lfn(grid%ifps:grid%ifpe, grid%jfps:grid%jfpe) < 0.0)) &
         error stop 'perimeter ignited before scheduled endpoint'
