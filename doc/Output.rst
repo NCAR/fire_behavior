@@ -13,7 +13,7 @@ applicable to standalone ideal simulations and contain only fill values in
 that mode.  WRF input metadata are not required because the standalone reader
 identifies its inputs by the established WRF variable names and dimensions.
 
-.. list-table:: CFBM output variables
+.. list-table:: Standard CFBM history variables
    :header-rows: 1
    :widths: 18 11 11 37 13
 
@@ -46,6 +46,11 @@ identifies its inputs by the established WRF variable names and dimensions.
      - 1
      - all
      - fire-area fraction within cell
+     - dynamic
+   * - ``fire_area_change_rate``
+     - s-1
+     - all
+     - signed rate of change of fire-area fraction over the fire timestep
      - dynamic
    * - ``fuel_frac_burnt_dt``
      - 1
@@ -117,16 +122,6 @@ identifies its inputs by the established WRF variable names and dimensions.
      - all
      - fuel category identifier
      - static
-   * - ``grad_norm_ls``
-     - 1
-     - ``output_level > 0``
-     - level-set gradient norm used during propagation
-     - dynamic
-   * - ``grad_norm_reinit``
-     - 1
-     - ``output_level > 0``
-     - level-set gradient norm used during reinitialization
-     - dynamic
 
 .. [1] The standalone WRF reader sums ``RAINC`` and ``RAINNC``, which WRF
    stores as accumulated millimetres.  NUOPC rainfall units and accumulation
@@ -139,11 +134,19 @@ identifies its inputs by the established WRF variable names and dimensions.
 This limited metadata contract does not declare CF compliance and does not
 assign a CF ``standard_name`` to ``fire_q2``.
 
+Optional level-set fields
+-------------------------
+
+Positive ``output_level`` adds the instantaneous rate of spread ``ros``.
+Independently, ``lfn_diag=1`` adds ``grad_norm_ls``, ``grad_norm_reinit``,
+``lfn_pre_reinit_dbg``, ``lfn_post_reinit_dbg``, ``rs_interface_mask`` and
+``rs_distance_dbg``. See :ref:`level-set history settings <level-set-history>`
+for the sampling stage of each field.
+
 Standalone output timing
 ------------------------
 
-The standalone driver advances the fire, loads any atmospheric forcing due at
-the updated clock, and then writes output. The saved atmospheric fields match
-a due forcing record at that timestamp. Between updates they retain the last
-loaded forcing; no temporal interpolation is performed. This ordering does
-not change the atmospheric fields used by the completed fire advance.
+The standalone driver writes history with the atmospheric forcing used for
+the completed fire step. It then refreshes any forcing due at that time
+before writing a scheduled restart. The history and restart files can
+therefore contain different atmospheric fields at the same timestamp.

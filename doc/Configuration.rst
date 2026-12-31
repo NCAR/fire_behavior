@@ -160,16 +160,24 @@ output fields retain their existing single-precision NetCDF representation.
      Intermediate values will vary the amount of forcing provided from the fire to the :term:`dynamical core`.
 
 ``fire_upwinding``: *integer* (Default: ``9``)
-   This option controls the type of upwinding scheme used for calculating the normal spread of the fire front. The choice of upwinding scheme significantly impacts the accuracy of fire spread simulations. Higher-order schemes, like WENO3 and WENO5, generally offer better accuracy but can be more computationally expensive.
+   This option controls the type of upwinding scheme used for calculating the normal spread of the fire front. The choice of upwinding scheme significantly impacts the accuracy of fire spread simulations. Higher-order schemes, like WENO3 and WENO5, generally offer better accuracy but can be more computationally expensive and unstable in heterogeneous fuels and terrain, producing numerical instability.
      0: Central Difference: Uses central differences for calculating gradients, combining left- and right-sided differences for both x- and y-directions to compute a central gradient approximation.
 
      1: Standard: Employs an upwind scheme, selecting between left- and right-sided differences based on flow direction.
 
-     2: Godunov: The Godunov scheme is a first-order upwind scheme based on Osher & Fedkiw
+     2: Legacy Godunov: A first-order, component-based (x,y) upwind scheme based on Osher & Fedkiw.
 
      3: ENO1: The First-Order Essentially Non-Oscillatory (ENO1) scheme uses the smoothest stencil to avoid sharp gradients, which can lead to underestimations of fire area and errors in the rate of spread.
 
-     4: Sethian scheme :cite:`SethianMethod`
+     4: The first-order propagation Hamiltonian uses the Engquist–Osher
+     flux :cite:p:`EngquistOsher1980`. In each coordinate, the squared
+     positive part of the backward difference and the squared negative
+     part of the forward difference both contribute to the gradient norm.
+     CFBM separately selects signed Godunov derivatives in the two coordinate
+     directions and normalizes them to obtain the front normal. The projections
+     of wind and terrain slope onto this normal determine their contributions
+     to the rate of spread (ROS). See :cite:t:`Frediani2026`, Eqs. (13)–(16).
+     This option requires ``fire_upwinding_reinit=5``.
 
      5: 2nd-order: Calculates gradients using a second-order central difference.
 
@@ -180,6 +188,14 @@ output fields retain their existing single-precision NetCDF representation.
      8: Hybrid WENO3/ENO1: A hybrid scheme that combines WENO3 in a band surrounding the fire front interface with ENO1 for regions further away. This approach reduces computational cost while maintaining accuracy near the front.
 
      9: Hybrid WENO5/ENO1 (default): Similar to option 8, but uses WENO5 instead of WENO3 in the band surrounding the fire front. This approach reduces computational cost while maintaining accuracy near the front.
+
+     10: Hybrid WENO5/ENO1 with a cosine transition from WENO5 to ENO1
+     across the outer half of the LFN-distance band.
+
+   Near the domain boundary, all options use the ENO1 stencil. Option 4
+   computes the normal from the signed components directly. The other
+   options square the rounded gradient magnitude before adding the
+   regularization constant.
 
 ``fire_viscosity``: *real* (Default: ``0.4``)
    Artificial viscocity in :term:`level-set method` away from the near-front region.
@@ -200,8 +216,79 @@ output fields retain their existing single-precision NetCDF representation.
 
      4: hybrid WENO5-ENO1
 
+     5: First-order Godunov reinitialization with Russo–Smereka interface
+     pinning. The sign of the level set at the start of reinitialization
+     determines the upwind direction. In each coordinate, the Godunov
+     gradient uses the larger of the two admissible squared one-sided
+     derivatives. The upwind directions reverse where the initial sign
+     is negative. See :cite:t:`Frediani2026`, Eqs. (17)–(18).
+
+     On the pinned cells, a correction replaces the usual reinitialization
+     tendency. It relaxes the level-set magnitude toward the estimated
+     distance from the cell center to the propagated interface. CFBM holds
+     the sign and target distance fixed throughout the pseudo-time iterations
+     to limit displacement of the fire perimeter. The distance estimate on
+     the detected ring is capped at 1.5 times the larger horizontal grid
+     spacing. After reinitialization, the no-retreat constraint applies only
+     to cells where the level set was negative at the start of the physical
+     timestep.
+
+``reinit_rs_buffer_ngp``: *integer* (Default: ``0``)
+   Nonnegative number of grid-cell layers added around the detected
+   Russo-Smereka interface ring for ``fire_upwinding_reinit=5``. A value of
+   0 pins only the ring.
+
+``reinit_pseudot_rate``: *real* (Default: ``-1.0``)
+   A nonnegative value sets the **reinitialization strength** [m s⁻¹],
+   the total pseudo-time advancement in meters per second of physical
+   simulation time. Each fire timestep advances pseudo-time by
+   ``reinit_pseudot_rate * dt`` [m], divided equally among
+   ``fire_lsm_reinit_iter`` iterations. Scaling the increment with the
+   physical fire timestep ``dt`` keeps the prescribed strength consistent
+   across simulations with different timesteps. Each iteration must still
+   satisfy the pseudo-time CFL limit. See :cite:t:`Frediani2026`, Eqs. (19)–(20).
+
+   The default ``-1.0`` selects legacy coefficient mode. Each iteration
+   then advances pseudo-time by ``reinit_pseudot_coef * dx`` [m].
+
+``reinit_pseudot_cfl``: *real* (Default: ``0.5``)
+   Positive upper bound on ``dt_pseudo/min(dx,dy)`` in rate mode. The model
+   stops when this bound is exceeded and reports stable alternatives for the
+   iteration count, pseudo-time rate, or physical timestep. This check does not
+   alter legacy coefficient mode.
+
 ``fire_lsm_band_ngp``: *integer* (Default: ``4``)
-   When using ``fire_upwinding_reinit=3,4`` and ``fire_upwinding=8/9``, the number of grid points around lfn=0 that WENO5/3 is used
+   Width in grid points of the numerical LFN-distance band. Propagation
+   options 8 and 9 use WENO3 or WENO5, respectively, where
+   ``abs(lfn) < fire_lsm_band_ngp * dx`` and ENO1 outside. Option 10 uses full
+   WENO5 within that threshold, a cosine WENO5-to-ENO1 blend out to twice the
+   threshold, and ENO1 beyond it. The condition is recalculated from the
+   current LFN at every Runge-Kutta stage. Reinitialization options 3 and 4
+   use the same parameter for their established LFN-distance stencil
+   selection. These numerical stencils are independent of diagnostic output.
+
+``fast_dist_reinit_at_startup``: *logical* (Default: ``.false.``)
+   Sweep the observed perimeter once when it becomes active. A zero-time
+   perimeter is swept before initial output. A delayed perimeter is swept
+   at its aligned ignition time, before propagation on the following step.
+   Restarting before activation preserves the pending sweep. Restarting at
+   or after activation uses the saved level set without repeating the sweep.
+   This option requires ``fire_is_real_perim = .true.`` to have an effect.
+   It uses method 1 independently of ``fast_dist_reinit_opt``. Both startup
+   and periodic fast sweeping require equal horizontal grid spacings.
+
+``fast_dist_reinit_opt``: *integer* (Default: ``0``)
+   Periodic fast-distance reinitialization method used during time stepping.
+   A value of 0 disables periodic fast-distance reinitialization and a value
+   of 1 selects the fast-sweeping method. This option does not disable an
+   explicitly enabled startup pass.
+
+``fast_dist_reinit_freq``: *integer* (Default: ``600``)
+   Number of model timesteps between periodic fast-distance reinitialization
+   operations when ``fast_dist_reinit_opt=1``. Use a positive integer.
+   The first step and every frequency interval thereafter are eligible.
+   While an observed perimeter is pending, skip these passes without
+   resetting the schedule.
 
 ``fire_lsm_zcoupling``: *logical* (Default: ``.false.``)
    When true, uses ``fire_lsm_zcoupling_ref`` instead of ``fire_wind_height`` as a reference height to calculate the logarithmic surface layer wind profile
@@ -381,6 +468,7 @@ output fields retain their existing single-precision NetCDF representation.
    Available only for standalone runs. Selects a real-world or an idealized
    standalone simulation; it does not configure idealized WRF-CFBM or
    NUOPC-coupled simulations.
+
      0: Real-world run. The domain (grid, map projection, fuel, and topography) is read from ``geo_em.d01.nc`` and the fire is driven by external atmospheric data.
 
      1: Idealized run. The domain and a constant wind forcing are constructed from the ``&ideal`` section below instead of being read from input files. Idealized runs do not support the fuel moisture model (``fmoist_run`` must be ``.false.``).
@@ -419,6 +507,83 @@ output fields retain their existing single-precision NetCDF representation.
    [Units: m]
    Radius of the ignition area for first ignition.
 
+``ros_cap_value``: *real* (Default: ``6.0``)
+   Developer control in the ``devel`` namelist block, read when
+   ``devel_opt > 0``. [Units: m s-1]
+
+   A positive value sets the upper bound applied to the combined no-wind,
+   wind, and slope rate of spread calculated by the Rothermel
+   parameterization. A value less than or equal to 0 disables the cap. The
+   default retains the historical 6 m s-1 upper bound.
+
+``rothermel_wind_speed_cap``: *real* (Default: ``30.0``)
+   Developer control in the ``devel`` namelist block, read when
+   ``devel_opt > 0``. [Units: m s-1]
+
+   A positive value limits the wind speed used to calculate the Rothermel
+   wind enhancement factor. A value less than or equal to 0 disables this
+   wind-input cap. The option does not modify the atmospheric wind fields and
+   does not apply to the chaparral rate-of-spread formulation. The final
+   combined rate of spread remains independently controlled by
+   ``ros_cap_value``.
+
+.. _level-set-history:
+
+The standard history includes ``fire_area_change_rate`` [s-1], the signed
+change in burned-area fraction over the last physical fire timestep divided
+by that timestep. It starts at zero and includes prescribed ignition.
+Subcell geometry can change in a zero-load cell without any combustion.
+An output interval spanning several steps samples only the final step.
+
+``output_level``: *integer* (Default: ``0``)
+   Positive values in the ``devel`` block add ``ros``, the instantaneous
+   spread rate [m s-1] using the final propagation-stage normal.
+
+``lfn_diag``: *integer* (Default: ``0``)
+   Developer-facing level-set diagnostic selector in the ``devel`` namelist
+   block. A value of 0 disables the diagnostic calculations and storage. A
+   value of 1 allocates the diagnostic fields and adds them to NetCDF output,
+   independently of ``output_level``:
+
+   * ``grad_norm_ls`` is the propagation-stage level-set gradient norm.
+   * ``grad_norm_reinit`` is the gradient norm from PDE reinitialization.
+   * ``lfn_pre_reinit_dbg`` and ``lfn_post_reinit_dbg`` are the level-set
+     fields immediately before and after the optional PDE step. Both
+     samples follow any periodic fast sweep and precede prescribed ignition.
+   * ``rs_interface_mask`` is a dimensionless 0/1 field identifying the frozen
+     Russo-Smereka interface ring and optional buffer cells.
+   * ``rs_distance_dbg`` is the frozen Russo-Smereka distance [m]. The detected
+     ring uses the capped subcell estimate; optional buffer cells use the
+     entering ``abs(lfn)``. The field is zero outside ``rs_interface_mask`` and
+     when Russo-Smereka construction is disabled.
+
+Each PDE reinitialization also logs the number of strict nonzero sign reversals
+between the entering and final level-set fields. If the Russo-Smereka distance
+gradient falls below its defensive denominator threshold, each MPI rank also
+reports its local fallback count; those cells use the entering ``abs(lfn)``.
+
+``check_isolated_neg_lfn``: *integer* (Default: ``0``)
+   Developer diagnostic evaluated after level-set propagation and
+   reinitialization, before prescribed ignition is applied. A qualifying
+   component contains 1 through 6 cells with ``lfn < 0``, uses eight-neighbor
+   connectivity, and does not touch the local MPI patch boundary.
+
+     0: disable the connected-component search
+
+     1: save one diagnostic snapshot at the step endpoint and stop.
+        This state precedes ignition insertion, consumption and flux updates.
+
+     2: log the detection and continue with the regular history schedule.
+
+   Each affected step produces one cluster message across the fire
+   communicator. It gives the step number, physical endpoint time in seconds,
+   first detected cell indices of the selected cluster, size in cells and
+   detection stage. A persistent cluster may be reported on successive steps.
+   Continuing simulations write no additional history at detection.
+
+   Enabled modes allocate search work arrays, scan the local physical domain,
+   and perform MPI reductions every model timestep. Report-only mode therefore
+   retains the diagnostic cost even when no component is found.
 
 &ideal
 ------
@@ -486,7 +651,6 @@ atmospheric data.
    Second true latitude of the map projection.
 
 Timing and perimeter validation
-===============================
 
 Output, forcing/exchange, restart writes, and the final time must align with
 fire steps. Positive ``interval_output``, ``interval_atm``, and

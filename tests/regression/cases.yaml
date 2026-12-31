@@ -535,6 +535,7 @@ expected_output_fields:
 - fgrnhfx
 - fgrnqfx
 - fire_area
+- fire_area_change_rate
 - fuel_frac_burnt_dt
 - fuel_frac
 - emis_smoke

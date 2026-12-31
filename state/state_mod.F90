@@ -14,6 +14,7 @@
     use geogrid_mod, only : geogrid_t
     use ignition_line_mod, only : ignition_line_t
     use interp_mod, only : VINTERP_WINDS_FROM_3D_WINDS, VINTERP_WINDS_FROM_10M_WINDS
+    use lfn_diagnostics_mod, only : lfn_diag_t
     use namelist_mod, only : namelist_t
     use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, Add_netcdf_var_mpi, &
         NAME_DIM_X, NAME_DIM_Y, NF90_FILL_FLOAT
@@ -67,11 +68,12 @@
       real, dimension(:, :), allocatable :: lfn_out
       real, dimension(:, :), allocatable :: fuel_load_g ! Initial dry surface fuel load [kg m-2]
       real, dimension(:, :), allocatable :: flame_length ! "fire flame length" "m"
-      real, dimension(:, :), allocatable :: ros_front ! "rate of spread at fire front" "m/s"
+      real, dimension(:, :), allocatable :: ros_front ! Spread rate in partially burned cells [m s-1].
       real, dimension(:, :), allocatable :: tign_g ! "ignition time on ground" "s"
       ! Retain small consumption increments when subtracting nearly-one fractions.
       real(REAL64), dimension(:, :), allocatable :: fuel_frac ! "fuel remaining" "1"
       real, dimension(:, :), allocatable :: fire_area ! "fraction of cell area on fire" "1"
+      real, dimension(:, :), allocatable :: fire_area_change_rate ! change in burned-area fraction per second "s-1"
       real(REAL64), dimension(:, :), allocatable :: fuel_frac_burnt_dt ! "fraction of fuel burnt on current dt" "-"
       real, dimension(:, :), allocatable :: fgrnhfx ! "heat flux from ground fire" "W/m^2"
       real, dimension(:, :), allocatable :: fgrnqfx ! "moisture flux from ground fire" "W/m^2"
@@ -89,8 +91,7 @@
       integer, dimension(:, :), allocatable :: fuel_index
       real, dimension(:, :), allocatable :: fuel_time ! "fuel"
       real, dimension(:, :), allocatable :: emis_smoke
-      real, dimension(:, :), allocatable :: grad_norm_ls ! Gracient norm of the level set function used to propagate level set function
-      real, dimension(:, :), allocatable :: grad_norm_reinit ! Gracient norm of the level set function used to reinitilize the level set function
+      type (lfn_diag_t) :: lfn_diag
 
       class (fuel_t), allocatable :: fuels
       class (ros_t), allocatable :: ros_param
@@ -115,11 +116,6 @@
       integer :: nx ! "number of longitudinal grid points" "1"
       integer :: ny ! "number of latitudinal grid points" "1"
       real :: cen_lat, cen_lon
-
-        ! Performance stats
-      real :: grad_norm_residual_sq_sum
-      real :: grad_norm_residual_sq_sum_band
-      real :: grad_norm_residual_rms_band
 
         ! Output
       integer :: output_level
@@ -165,6 +161,13 @@
     end type state_fire_t
 
     interface
+      module subroutine Ignite_fire_perimeter (this, activation_time, sweep_at_startup)
+        implicit none
+        class (state_fire_t), intent (in out) :: this
+        real, intent (in) :: activation_time
+        logical, intent (in) :: sweep_at_startup
+      end subroutine Ignite_fire_perimeter
+
       module function Build_restart_file_name (restart_datetime) result (file_restart)
         character (len = *), intent (in) :: restart_datetime
         character (len = :), allocatable :: file_restart
@@ -229,16 +232,17 @@
       allocate (this%lfn_out(ifms:ifme, jfms:jfme))
       allocate (this%fuel_load_g(ifms:ifme, jfms:jfme))
       allocate (this%flame_length(ifms:ifme, jfms:jfme))
-      allocate (this%ros_front(ifms:ifme, jfms:jfme))
+      allocate (this%ros_front(ifms:ifme, jfms:jfme), source=0.0)
       allocate (this%tign_g(ifms:ifme, jfms:jfme))
       allocate (this%fuel_frac(ifms:ifme, jfms:jfme))
       allocate (this%fire_area(ifms:ifme, jfms:jfme))
+      allocate (this%fire_area_change_rate(ifms:ifme, jfms:jfme))
       allocate (this%fuel_frac_burnt_dt(ifms:ifme, jfms:jfme))
       allocate (this%fgrnhfx(ifms:ifme, jfms:jfme))
       allocate (this%fgrnqfx(ifms:ifme, jfms:jfme))
       allocate (this%fcanhfx(ifms:ifme, jfms:jfme))
       allocate (this%fcanqfx(ifms:ifme, jfms:jfme))
-      allocate (this%ros(ifms:ifme, jfms:jfme))
+      allocate (this%ros(ifms:ifme, jfms:jfme), source=0.0)
       allocate (this%fz0(ifms:ifme, jfms:jfme))
       allocate (this%fuel_time(ifms:ifme, jfms:jfme))
       allocate (this%fire_psfc(ifms:ifme, jfms:jfme))
@@ -256,8 +260,9 @@
       allocate (this%nfuel_cat(ifms:ifme, jfms:jfme))
       allocate (this%fuel_index(ifms:ifme, jfms:jfme))
       allocate (this%emis_smoke(ifms:ifme, jfms:jfme))
-      allocate (this%grad_norm_ls(ifms:ifme, jfms:jfme))
-      allocate (this%grad_norm_reinit(ifms:ifme, jfms:jfme))
+      call this%lfn_diag%Allocate_vars (ifms, ifme, jfms, jfme)
+
+      this%fire_area_change_rate = 0.0
 
     end subroutine Allocate_vars
 
@@ -595,6 +600,8 @@
 
       this%nx = this%ifde
       this%ny = this%jfde
+      this%output_level = config_flags%output_level
+      this%lfn_diag%enabled = config_flags%lfn_diag == 1
 
         ! Init memory
       if (DEBUG_LOCAL) call Print_message ('  Allocating memory...')
@@ -660,7 +667,8 @@
 
           if (config_flags%fire_is_real_perim) then
             if (allocated (geogrid%lfn_init)) then
-              call this%Init_fire_perimeter (geogrid%lfn_init, config_flags%fire_ignition_start_time1)
+              call this%Init_fire_perimeter (geogrid%lfn_init, config_flags%fire_ignition_start_time1, &
+                  config_flags%fast_dist_reinit_at_startup)
             else
               call Stop_simulation ('Attempting to initialize fire from a supplied perimeter without initialization data')
             end if
@@ -697,10 +705,6 @@
           call Stop_simulation ('Not ready to complete fire state initialization 3')
 
       end select Set_topo_fuels
-
-
-        ! Output
-      this%output_level = config_flags%output_level
 
       if (DEBUG_LOCAL) call this%Print()
 
@@ -761,13 +765,14 @@
 
     end subroutine Init_ignition_lines
 
-    subroutine Init_fire_perimeter (this, lfn_initial, activation_time)
+    subroutine Init_fire_perimeter (this, lfn_initial, activation_time, sweep_at_startup)
 
       implicit none
 
       class (state_fire_t), intent (in out) :: this
       real, dimension(:, :), intent (in) :: lfn_initial
       real, intent (in) :: activation_time
+      logical, intent (in) :: sweep_at_startup
 
       real :: ignition_time
       character (len = 160) :: msg
@@ -788,28 +793,9 @@
       this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe) = lfn_initial
       this%fire_perimeter_ignited = .false.
       ! A zero-time perimeter must already be present in the initial output.
-      if (ignition_time == 0.0) call this%Ignite_fire_perimeter (0.0)
+      if (ignition_time == 0.0) call this%Ignite_fire_perimeter (0.0, sweep_at_startup)
 
     end subroutine Init_fire_perimeter
-
-    subroutine Ignite_fire_perimeter (this, activation_time)
-
-      implicit none
-
-      class (state_fire_t), intent (in out) :: this
-      real, intent (in) :: activation_time
-
-
-      if (this%fire_perimeter_ignited) return
-
-      this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) = &
-          this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe)
-      where (this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) <= 0.0)
-        this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe) = activation_time
-      end where
-      this%fire_perimeter_ignited = .true.
-
-    end subroutine Ignite_fire_perimeter
 
     subroutine Init_latlons (this, proj, srx, sry)
 
@@ -1133,14 +1119,17 @@
           this%nfuel_cat(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', 'fuel category identifier')
 
       if (this%output_level > 0) then
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'grad_norm_ls', &
-              this%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
-              'level-set gradient norm used during propagation')
-
-          call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'grad_norm_reinit', &
-              this%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe), NF90_FILL_FLOAT, '1', &
-              'level-set gradient norm used during reinitialization')
+        call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+            'ros', this%ros(this%ifps:this%ifpe, this%jfps:this%jfpe))
       end if
+
+      ! Signed change over one physical fire step, independent of output cadence.
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_area_change_rate', this%fire_area_change_rate(this%ifps:this%ifpe, this%jfps:this%jfpe), &
+          NF90_FILL_FLOAT, 's-1', 'signed rate of change of fire-area fraction over the fire timestep')
+
+      call this%lfn_diag%Write_history (file_output, this%cfbm_comm, this%nx, this%ny, &
+          this%ifps, this%ifpe, this%jfps, this%jfpe)
 
       if (DEBUG_LOCAL) call Print_message ('Leaving Save_state...')
 
@@ -1284,9 +1273,6 @@
       this%fuel_frac_burnt_dt(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
       this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe) = 0.0
-      this%grad_norm_ls(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-      this%grad_norm_reinit(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT
-
       ! Fill values mark unavailable atmospheric output; they are not valid FMC inputs.
       ! Atmospheric forcing must replace them before the moisture model advances.
       this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe) = NF90_FILL_FLOAT

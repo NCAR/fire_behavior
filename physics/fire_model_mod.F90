@@ -1,8 +1,8 @@
   module fire_model_mod
 
     use fire_physics_mod, only: Calc_flame_length, Calc_fire_fluxes, Calc_smoke_emissions
-    use level_set_mod, only: Calc_fuel_left, Update_ignition_times, Reinit_level_set, Prop_level_set, &
-        Stop_if_close_to_bdy, Copy_lfnout_to_lfn, Reinit_level_set_fast_dist, Check_isolated_negative_lfn, Extrapol_var_at_bdys
+    use level_set_mod, only: Calc_fuel_left, Update_ignition_times, Reinit_level_set, Prop_level_set, Extrapol_var_at_bdys, &
+        Stop_if_close_to_bdy, Copy_lfnout_to_lfn, Reinit_level_set_fast_dist, Check_isolated_negative_lfn
     use ignition_line_mod, only : ignition_line_t
     use namelist_mod, only : namelist_t
     use ros_mod, only : ros_t
@@ -13,12 +13,15 @@
     use mpi_mod, only : Do_halo_exchange_with_corners
 #endif
 
+    implicit none
+
     private
 
     public :: Advance_fire_model
 
   contains
 
+    !#---------------
     subroutine Advance_fire_model (config_flags, grid)
 
       ! Purpose advance the fire from time_start to time_start + dt
@@ -29,12 +32,12 @@
       type (state_fire_t), intent (in out) :: grid
 
       integer :: ij, ifds, ifde, jfds, jfde, ifts, ifte, jfts, jfte, ifms, ifme, jfms, jfme
+      logical :: do_fastdist
       real :: tbound, time_start, time_end, ignition_time
       logical, parameter :: DEBUG_LOCAL = .false.
 
 
       if (DEBUG_LOCAL) call Print_message ('Entering Advance_fire_model...')
-
       ifds = grid%ifds
       ifde = grid%ifde
       jfds = grid%jfds
@@ -53,14 +56,22 @@
       ! and the driver clock, avoiding a differently rounded time_start + dt.
       time_end = grid%itimestep * grid%dt
 
+      ! A pending observed perimeter has no zero contour to sweep. Keep the
+      ! periodic phase tied to the original epoch across delayed starts and restarts.
+      do_fastdist = .false.
+      if (config_flags%fast_dist_reinit_opt > 0 .and. &
+          (.not. config_flags%fire_is_real_perim .or. grid%fire_perimeter_ignited)) then
+        if (config_flags%fast_dist_reinit_freq <= 0) call Stop_simulation ('Fast-distance frequency must be positive')
+        do_fastdist = mod (grid%itimestep - 1, config_flags%fast_dist_reinit_freq) == 0
+      end if
+
       if (DEBUG_LOCAL) call Print_message ('calling Prop_level_set...')
       call Prop_level_set (ifds, ifde, jfds, jfde, ifms, ifme, jfms, jfme, &
           grid%num_tiles, grid%i_start, grid%i_end, grid%j_start, grid%j_end, time_start, grid%dt, grid%dx, grid%dy, &
           config_flags%fire_upwinding, config_flags%fire_viscosity, config_flags%fire_viscosity_bg, config_flags%fire_viscosity_band, &
           config_flags%fire_viscosity_ngp, config_flags%fire_lsm_band_ngp, tbound, grid%lfn, grid%lfn_0, grid%lfn_1, grid%lfn_2, &
           grid%lfn_out, grid%tign_g, grid%ros, grid%uf, grid%vf, grid%dzdxf, grid%dzdyf, grid%ros_param, grid%cart_comm, &
-          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, grid%grad_norm_ls, grid%grad_norm_residual_sq_sum, &
-          grid%grad_norm_residual_sq_sum_band, grid%grad_norm_residual_rms_band)
+          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, grid%lfn_diag)
 
       if (DEBUG_LOCAL) call Print_message ('calling Stop_if_close_to_bdy...')
       !$OMP PARALLEL DO   &
@@ -107,7 +118,7 @@
       end do
       !$OMP END PARALLEL DO
 
-      if (config_flags%fast_dist_reinit_opt > 0 .and. grid%itimestep > 0 .and. mod (grid%itimestep, config_flags%fast_dist_reinit_freq) == 0) then
+      if (do_fastdist) then
         if (DEBUG_LOCAL) call Print_message ('calling Reinit_level_set_fast_dist...')
         call Reinit_level_set_fast_dist (grid%lfn_s0, grid%lfn_out, grid%i_start, grid%i_end, grid%j_start, grid%j_end, &
              ifms, ifme, jfms, jfme, grid%num_tiles, config_flags%fast_dist_reinit_opt, grid%dx, grid%dy, &
@@ -115,12 +126,15 @@
       end if
 
       if (DEBUG_LOCAL) call Print_message ('calling Reinit_level_set...')
+      if (grid%lfn_diag%enabled) grid%lfn_diag%lfn_pre_reinit = grid%lfn_out
       if (config_flags%fire_lsm_reinit) call Reinit_level_set (grid%num_tiles, grid%i_start, grid%i_end, grid%j_start, grid%j_end, &
           ifms, ifme, jfms, jfme, &
           ifds, ifde, jfds, jfde, time_start, grid%dt, grid%dx, grid%dy, config_flags%fire_upwinding_reinit, &
           config_flags%fire_lsm_reinit_iter, config_flags%fire_lsm_band_ngp, grid%lfn, grid%lfn_2, grid%lfn_s0, &
           grid%lfn_s1, grid%lfn_s2, grid%lfn_s3, grid%lfn_out, grid%tign_g, grid%cart_comm, &
-          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, config_flags%reinit_pseudot_coef, grid%grad_norm_reinit)
+          grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, config_flags%reinit_pseudot_coef, &
+          config_flags%reinit_pseudot_rate, config_flags%reinit_pseudot_cfl, config_flags%reinit_rs_buffer_ngp, grid%lfn_diag)
+      if (grid%lfn_diag%enabled) grid%lfn_diag%lfn_post_reinit = grid%lfn_out
 
       if (DEBUG_LOCAL) call Print_message ('calling Copy_lfnout_to_lfn...')
       !$OMP PARALLEL DO   &
@@ -139,15 +153,17 @@
       call Do_halo_exchange_with_corners (grid%lfn, ifms, ifme, jfms, jfme, grid%ifps, grid%ifpe, grid%jfps, grid%jfpe, N_POINTS_IN_HALO, grid%cart_comm)
 #endif
 
-      if (config_flags%check_isolated_neg_lfn == 1) call Check_isolated_negative_lfn (grid)
-
+      if (config_flags%check_isolated_neg_lfn > 0) &
+          call Check_isolated_negative_lfn (grid, mode = config_flags%check_isolated_neg_lfn)
       ! Install an aligned perimeter at the inclusive interval end. It begins
       ! propagating next step; zero-time perimeters were installed at initialization.
       ! Mid-step activation would age fuel without proportional propagation.
       ! Check_nml rejects it pending a separate review of split advances.
       if (config_flags%fire_is_real_perim .and. .not. grid%fire_perimeter_ignited) then
         ignition_time = anint (config_flags%fire_ignition_start_time1 / grid%dt) * grid%dt
-        if (ignition_time <= time_end) call grid%Ignite_fire_perimeter (ignition_time)
+        if (ignition_time <= time_end) then
+          call grid%Ignite_fire_perimeter (ignition_time, config_flags%fast_dist_reinit_at_startup)
+        end if
       end if
  
       if (DEBUG_LOCAL) call Print_message ('calling Ignite_fire_line...')
@@ -191,8 +207,8 @@
         jfts = grid%j_start(ij)
         jfte = grid%j_end(ij)
         call Calc_fuel_left (ifms, ifme, jfms, jfme, ifts, ifte, jfts, jfte, ifts, ifte, jfts, jfte, &
-            grid%lfn,grid%tign_g,grid%fuel_time, time_end, grid%fuel_frac, grid%fire_area, &
-            grid%fuel_frac_burnt_dt)
+            grid%lfn, grid%tign_g, grid%fuel_time, time_end, grid%dt, grid%fuel_frac, grid%fire_area, &
+            grid%fire_area_change_rate, grid%fuel_frac_burnt_dt)
       end do
       !$OMP END PARALLEL DO
 

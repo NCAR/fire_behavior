@@ -11,4 +11,5 @@ Community Fire Behavior Module (CFBM) Documentation (|version|)
    SRW
    WRF
    Standalone
+   Output
    Glossary

@@ -18,7 +18,7 @@ artifacts as evidence of coverage limits.
 | Coupled OpenMP-only | MPI and hybrid NUOPC/ESMX are included in the PR matrix. Coupled runs using an OpenMP-only build remain outside this selection. |
 | Atmospheric hosts | WRF/UFS host integrations, including UFS mass-centred winds and any future staggered interpolation option. |
 | SB40 fuels | Native SB40 with 3D winds and coupled restarts. The current terrain case uses 10 m winds and tests restart only in standalone mode. |
-| Diagnostic output levels | The default inventory has 19 fields; higher-level diagnostics need explicit inventory and behavior checks. |
+| Diagnostic output levels | The default inventory has 20 fields and higher-level diagnostics need explicit inventory and behavior checks. |
 | Historical acceptance | No reference is approved or activated by a generated cross-execution pass. Reference approval remains a separate recorded decision. |
 
 The original legacy comparisons remain unchanged. Their current failures and

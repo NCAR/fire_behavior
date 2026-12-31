@@ -6,11 +6,24 @@ The separate [restart suite](restart.md) also compares physical checkpoint
 state bitwise, validates REAL64 fuel storage, and checks clock and activation
 metadata. The regular-output acceptance rules below remain unchanged.
 
-The standard inventory contains 19 variables. Each expected output file must
+The standard inventory contains 20 variables. Each expected output file must
 contain exactly the fields listed in `expected_output_fields` in
 [cases.yaml](../cases.yaml). The comparator checks all variables, not a selected
 subset. Adding an output therefore requires an explicit inventory and metadata
 update, even if the same new field appears in both runs.
+
+The standard cases leave `output_level` and `lfn_diag` at zero. For targeted
+level-set runs, `output_level > 0` adds instantaneous spread and `lfn_diag = 1`
+adds six independent snapshots of gradients, reinitialization and pinning.
+Compare the full selected inventory when resuming the same configuration.
+Check the 20 common fields when toggling diagnostics. See the
+[configuration guide](../../../doc/Configuration.rst) for sampling times.
+
+The standard area-change rate measures the last physical fire step.
+It is zero at initialization and can be negative. A full cell can continue
+consuming fuel at zero area change. The saved `fire_area` supplies the
+previous fraction on restart, so the rate needs no checkpoint storage.
+Comparisons use the same tolerance as the underlying geometric fraction.
 
 ## Rules
 
@@ -41,6 +54,7 @@ historical references use the same-driver policy.
 | `vf` | Northward wind used by fire spread | m s-1 | Tolerance | Tolerance |
 | `lfn` | Signed distance to fire perimeter | m | Tolerance | Tolerance |
 | `fire_area` | Burned-area fraction within cell | 1 | Tolerance | Tolerance |
+| `fire_area_change_rate` | Signed burned-area fraction change per fire timestep divided by dt | s-1 | Tolerance | Tolerance |
 | `fuel_frac` | Remaining fuel fraction | 1 | Tolerance | Tolerance |
 | `fuel_frac_burnt_dt` | Fuel fraction burned during current timestep | 1 | Tolerance | Tolerance |
 | `fgrnhfx` | Ground sensible heat flux | W m-2 | Tolerance | Tolerance |

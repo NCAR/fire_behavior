@@ -66,7 +66,9 @@ endif()
 # Add source files
 
 # State
-list(APPEND _state_files state/state_mod.F90
+list(APPEND _state_files state/lfn_diagnostics_mod.F90
+                         state/state_mod.F90
+                         state/state_perimeter_submod.F90
                          state/state_restart_submod.F90
 			 state/ignition_line_mod.F90
 	                 state/tiles_mod.F90)
@@ -93,7 +95,8 @@ list(APPEND _io_files io/namelist_mod.F90
 
 
 # WRF Physics
-list(APPEND _wrffire_physics physics/level_set_mod.F90
+list(APPEND _wrffire_physics physics/rs_pinning_mod.F90
+                             physics/level_set_mod.F90
                              physics/fire_driver_mod.F90
 			     physics/fire_model_mod.F90
 			     physics/fire_physics_mod.F90

@@ -18,6 +18,9 @@ OUTPUT_METADATA = {
     "fgrnhfx": ("W m-2", "ground fire sensible heat flux"),
     "fgrnqfx": ("W m-2", "ground fire latent heat flux"),
     "fire_area": ("1", "fire-area fraction within cell"),
+    "fire_area_change_rate":
+        ("s-1",
+         "signed rate of change of fire-area fraction over the fire timestep"),
     "fuel_frac_burnt_dt":
         ("1", "fuel fraction burned during current fire timestep"),
     "fuel_frac": ("1", "remaining fuel fraction"),
@@ -83,6 +86,20 @@ def validate_outputs(run_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
                 validation["reasons"].append(
                     f"{name} fields differ: expected={sorted(expected_fields)}, actual={sorted(fields)}"
                 )
+            # Fractional area lies in [0,1]. Its signed change over the last
+            # fire step cannot exceed one, even with prescribed ignition.
+            # At cold start no interval has elapsed. Output spacing and the
+            # rounded event clock are independent of the physical timestep.
+            if "fire_area_change_rate" in fields:
+                rate = dataset["fire_area_change_rate"][:]
+                fire_dt = np.float32(manifest["spec"]["namelist"]["time"]["dt"])
+                if (np.ma.count_masked(rate) or
+                        np.any(np.abs(rate) > np.float32(1) / fire_dt)):
+                    validation["reasons"].append(
+                        f"{name} invalid burned-area fraction change per step")
+                if name == min(expected) and np.any(rate != 0):
+                    validation["reasons"].append(
+                        f"{name} nonzero initial fire_area_change_rate")
             nonfinite = []
             for variable_name, variable in dataset.variables.items():
                 if variable.dtype.kind != "f":

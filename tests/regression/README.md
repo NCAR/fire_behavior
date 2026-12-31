@@ -53,6 +53,11 @@ difference between one `compile.sh` call and the complete four-build matrix.
 
 ## Scope and acceptance
 
+The standard history now includes `fire_area_change_rate` (20 fields).
+Existing 19-field references lack this quantity and fail full-schema comparison.
+Use the [reference procedure](doc/references.md) to generate a separate
+candidate and review the added field before activation.
+
 The three cases are `circle`, `fuels`, and `terrain`. Terrain uses
 10 m winds or 3D profiles for Anderson and 10 m winds for native SB40.
 By default the `small` scale integrates for 60 s on a 72 × 72 fire grid at 100 m spacing
@@ -109,11 +114,11 @@ The fractional cases also check exact output times and forcing records.
 
 | Build | Fortran unit checks | Python harness invocation | Model runs | Total CTests |
 | --- | ---: | ---: | ---: | ---: |
-| Serial | 95 | 1 | 6 | 102 |
-| OpenMP | 95 | 1 | 8 | 104 |
-| MPI | 98 | 1 | 20 | 119 |
-| Hybrid | 98 | 1 | 9 | 108 |
-| **Total** | **386** | **4** | **43** | **433** |
+| Serial | 96 | 1 | 6 | 103 |
+| OpenMP | 96 | 1 | 8 | 105 |
+| MPI | 99 | 1 | 20 | 120 |
+| Hybrid | 99 | 1 | 9 | 109 |
+| **Total** | **390** | **4** | **43** | **437** |
 
 The [SB40 terrain case](doc/cases.md#native-sb40-fuels) runs in standalone
 serial and hybrid mode and on four MPI ranks with NUOPC and ESMX. It checks
